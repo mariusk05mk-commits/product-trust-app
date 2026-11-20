@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import List, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from schemas.product import DataStatus, Evidence
 
@@ -11,6 +11,7 @@ from schemas.product import DataStatus, Evidence
 class CostPerUseRequest(BaseModel):
     purchase_price: Optional[Decimal] = Field(default=None, ge=0)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
+    usage_unit_label: str
     price_status: DataStatus = DataStatus.UNKNOWN
     price_evidence: List[Evidence] = Field(default_factory=list)
     price_estimation_basis: Optional[str] = None
@@ -18,6 +19,14 @@ class CostPerUseRequest(BaseModel):
     usage_status: DataStatus = DataStatus.UNKNOWN
     usage_evidence: List[Evidence] = Field(default_factory=list)
     usage_estimation_basis: Optional[str] = None
+
+    @field_validator("usage_unit_label")
+    @classmethod
+    def normalize_usage_unit_label(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not normalized:
+            raise ValueError("Usage unit label must not be blank.")
+        return normalized
 
     @model_validator(mode="after")
     def validate_cost_inputs(self) -> "CostPerUseRequest":
@@ -62,6 +71,7 @@ class CostPerUseRequest(BaseModel):
 class CostPerUseResult(BaseModel):
     purchase_price: Optional[Decimal]
     currency: str
+    usage_unit_label: str
     price_status: DataStatus
     price_evidence: List[Evidence]
     price_estimation_basis: Optional[str]

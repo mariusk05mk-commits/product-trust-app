@@ -1,4 +1,4 @@
-"""Synthetic-only tests for scoring, cost-per-use, and price-performance."""
+"""Synthetic-only tests for scoring, cost-per-use, and comparison."""
 
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from main import app
+from schemas.comparison import ComparisonItem, ComparisonRequest
 from schemas.cost import CostPerUseRequest
 from schemas.product import (
     DataStatus,
@@ -22,7 +23,7 @@ from schemas.product import (
     SourceType,
 )
 from scoring.calculator import calculate_score
-from scoring.calculator import calculate_price_performance_index
+from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
 
 
@@ -39,6 +40,27 @@ def synthetic_evidence(
             accessed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
         ),
     )
+
+
+class ComparisonGroupTests(unittest.TestCase):
+    def product(self, comparison_group: str) -> Product:
+        return Product(
+            product_id="test-only",
+            name="SYNTHETIC TEST DATA ONLY",
+            category=ProductCategory.COSMETICS,
+            comparison_group=comparison_group,
+        )
+
+    def test_invalid_or_empty_comparison_group_is_rejected(self) -> None:
+        for comparison_group in ("", "  ", "shampoo/category"):
+            with self.subTest(comparison_group=comparison_group):
+                with self.assertRaises(ValidationError):
+                    self.product(comparison_group)
+
+    def test_comparison_group_is_normalized(self) -> None:
+        product = self.product("  Shampoo ")
+
+        self.assertEqual(product.comparison_group, "shampoo")
 
 
 class SourceReferenceTests(unittest.TestCase):
@@ -90,15 +112,18 @@ def evaluation_with_scores(
     estimated_pillars: Optional[Set[Pillar]] = None,
     review_pillars: Optional[Set[Pillar]] = None,
     contradicting_pillars: Optional[Set[Pillar]] = None,
+    product_id: str = "test-only",
+    comparison_group: str = "test-group",
 ) -> ProductEvaluation:
     estimated_pillars = estimated_pillars or set()
     review_pillars = review_pillars or set()
     contradicting_pillars = contradicting_pillars or set()
     return ProductEvaluation(
         product=Product(
-            product_id="test-only",
+            product_id=product_id,
             name="SYNTHETIC TEST DATA ONLY",
             category=ProductCategory.FOOD,
+            comparison_group=comparison_group,
         ),
         assessments=[
             PillarAssessment(
@@ -138,10 +163,13 @@ def synthetic_cost_request(
     price: Decimal = Decimal("12.50"),
     usage_units: Optional[Decimal] = Decimal("6"),
     usage_status: DataStatus = DataStatus.DOCUMENTED,
+    usage_unit_label: str = "portion",
+    currency: str = "EUR",
 ) -> CostPerUseRequest:
     return CostPerUseRequest(
         purchase_price=price,
-        currency="EUR",
+        currency=currency,
+        usage_unit_label=usage_unit_label,
         price_status=DataStatus.DOCUMENTED,
         price_evidence=[synthetic_evidence()],
         usage_units=usage_units,
@@ -293,6 +321,7 @@ class ScoreCalculatorTests(unittest.TestCase):
                     product_id="test-only",
                     name="SYNTHETIC TEST DATA ONLY",
                     category=ProductCategory.FOOD,
+                    comparison_group="test-group",
                 ),
                 assessments=[
                     PillarAssessment(
@@ -462,6 +491,7 @@ class CostPerUseTests(unittest.TestCase):
 
         self.assertEqual(result.cost_per_use, 2.0833)
         self.assertEqual(result.currency, "EUR")
+        self.assertEqual(result.usage_unit_label, "portion")
         self.assertEqual(result.data_status, DataStatus.DOCUMENTED)
 
     def test_estimated_usage_is_explicit_in_the_result(self) -> None:
@@ -488,62 +518,326 @@ class CostPerUseTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             synthetic_cost_request(usage_units=Decimal("0"))
 
+    def test_empty_usage_unit_label_is_rejected(self) -> None:
+        with self.assertRaises(ValidationError):
+            synthetic_cost_request(usage_unit_label="   ")
 
-class PricePerformanceTests(unittest.TestCase):
-    def test_index_is_quality_score_divided_by_cost_per_use(self) -> None:
-        quality = calculate_score(
-            evaluation_with_scores({pillar: 71 for pillar in Pillar})
+
+def comparison_item(
+    product_id: str,
+    quality_score: Optional[float],
+    price: Optional[Decimal],
+    usage_units: Optional[Decimal] = Decimal("10"),
+    usage_status: DataStatus = DataStatus.DOCUMENTED,
+    comparison_group: str = "test-group",
+    currency: str = "EUR",
+    usage_unit_label: str = "portion",
+) -> ComparisonItem:
+    if quality_score is None:
+        evaluation = evaluation_with_scores(
+            {Pillar.ESG: 75},
+            product_id=product_id,
+            comparison_group=comparison_group,
         )
-        cost = calculate_cost_per_use(synthetic_cost_request())
+    else:
+        evaluation = evaluation_with_scores(
+            {pillar: quality_score for pillar in Pillar},
+            product_id=product_id,
+            comparison_group=comparison_group,
+        )
+    if usage_status == DataStatus.UNKNOWN:
+        cost = CostPerUseRequest(
+            currency=currency,
+            usage_unit_label=usage_unit_label,
+        )
+    else:
+        cost = synthetic_cost_request(
+            price=price if price is not None else Decimal("10"),
+            usage_units=usage_units,
+            usage_status=usage_status,
+            usage_unit_label=usage_unit_label,
+            currency=currency,
+        )
+    return ComparisonItem(evaluation=evaluation, cost=cost)
 
-        result = calculate_price_performance_index(quality, cost)
 
-        self.assertEqual(result.value, 34.0805)
-        self.assertEqual(result.status, DataStatus.DOCUMENTED)
+class ComparisonTests(unittest.TestCase):
+    def test_median_benchmark_normalizes_index_and_ranks(self) -> None:
+        request = ComparisonRequest(
+            items=[
+                comparison_item("P1", 80, Decimal("30")),
+                comparison_item("P2", 60, Decimal("10")),
+                comparison_item("P3", 40, Decimal("20")),
+            ]
+        )
+
+        report = compare_products(request)
+        items = {item.product_id: item for item in report.items}
+
+        self.assertEqual(report.benchmark_cost_per_use, 2.0)
+        self.assertEqual(report.benchmark_product_count, 3)
+        self.assertEqual(items["P1"].index_value, 62.7242)
+        self.assertEqual(items["P2"].index_value, 90.943)
+        self.assertEqual(items["P3"].index_value, 40.0)
+        self.assertEqual(items["P1"].rank, 2)
+        self.assertEqual(items["P2"].rank, 1)
+        self.assertEqual(items["P3"].rank, 3)
         self.assertEqual(
-            result.formula,
-            "Price-performance index = Quality Score / Cost-per-Use.",
+            report.benchmark_method,
+            "median of cost per use of the compared products",
         )
 
-    def test_estimates_propagate_to_the_price_performance_index(self) -> None:
-        quality = calculate_score(
-            evaluation_with_scores(
-                {pillar: 80 for pillar in Pillar},
-                estimated_pillars={Pillar.PERFORMANCE_LCA},
+    def test_quality_floor_excludes_29_but_includes_30(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("Q29", 29, Decimal("10")),
+                    comparison_item("Q30", 30, Decimal("10")),
+                    comparison_item("Q60", 60, Decimal("10")),
+                ]
             )
         )
-        cost = calculate_cost_per_use(
-            synthetic_cost_request(usage_status=DataStatus.ESTIMATED)
-        )
+        items = {item.product_id: item for item in report.items}
 
-        result = calculate_price_performance_index(quality, cost)
-
-        self.assertEqual(result.status, DataStatus.ESTIMATED)
-        self.assertIsNotNone(result.value)
-
-    def test_index_stays_unknown_when_quality_is_incomplete(self) -> None:
-        quality = calculate_score(evaluation_with_scores({Pillar.ESG: 75}))
-        cost = calculate_cost_per_use(synthetic_cost_request())
-
-        result = calculate_price_performance_index(quality, cost)
-
-        self.assertIsNone(result.value)
-        self.assertEqual(result.status, DataStatus.UNKNOWN)
-
-    def test_zero_cost_per_use_has_no_infinite_index(self) -> None:
-        quality = calculate_score(
-            evaluation_with_scores({pillar: 71 for pillar in Pillar})
-        )
-        cost = calculate_cost_per_use(
-            synthetic_cost_request(price=Decimal("0"))
-        )
-
-        result = calculate_price_performance_index(quality, cost)
-
-        self.assertIsNone(result.value)
+        self.assertIsNone(items["Q29"].index_value)
+        self.assertTrue(items["Q29"].below_quality_floor)
         self.assertEqual(
-            result.reason,
+            items["Q29"].reason,
+            "Quality score is below the minimum of 30; no index is reported.",
+        )
+        self.assertIsNotNone(items["Q30"].index_value)
+        self.assertFalse(items["Q30"].below_quality_floor)
+
+    def test_incomplete_quality_has_no_index(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("incomplete", None, Decimal("10")),
+                    comparison_item("complete", 60, Decimal("20")),
+                ]
+            )
+        )
+        incomplete = next(
+            item for item in report.items if item.product_id == "incomplete"
+        )
+
+        self.assertIsNone(incomplete.index_value)
+        self.assertEqual(incomplete.quality_status, DataStatus.UNKNOWN)
+        self.assertEqual(
+            incomplete.reason,
+            "A complete quality score is required.",
+        )
+
+    def test_even_number_of_products_uses_middle_value_mean(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("P1", 60, Decimal("10")),
+                    comparison_item("P2", 60, Decimal("20")),
+                    comparison_item("P3", 60, Decimal("30")),
+                    comparison_item("P4", 60, Decimal("40")),
+                ]
+            )
+        )
+
+        self.assertEqual(report.benchmark_cost_per_use, 2.5)
+
+    def test_comparison_group_currency_and_usage_unit_must_match(self) -> None:
+        valid = comparison_item("P1", 50, Decimal("10"))
+        for different_item in (
+            comparison_item(
+                "P2", 50, Decimal("10"), comparison_group="other-group"
+            ),
+            comparison_item("P2", 50, Decimal("10"), currency="USD"),
+            comparison_item("P2", 50, Decimal("10"), usage_unit_label="wash"),
+        ):
+            with self.subTest(different_item=different_item):
+                with self.assertRaises(ValidationError):
+                    ComparisonRequest(items=[valid, different_item])
+
+    def test_comparison_requires_two_items_and_unique_product_ids(self) -> None:
+        item = comparison_item("P1", 50, Decimal("10"))
+        with self.assertRaises(ValidationError):
+            ComparisonRequest(items=[item])
+        with self.assertRaises(ValidationError):
+            ComparisonRequest(
+                items=[
+                    item,
+                    comparison_item("P1", 60, Decimal("20")),
+                ]
+            )
+
+    def test_small_benchmark_is_marked_as_indicative(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item(f"P{index}", 50, Decimal("10"))
+                    for index in range(1, 5)
+                ]
+            )
+        )
+
+        self.assertEqual(report.benchmark_product_count, 4)
+        self.assertEqual(
+            report.benchmark_warning,
+            "Benchmark is based on fewer than 5 products; treat the comparison as indicative.",
+        )
+
+    def test_estimated_cost_and_benchmark_require_human_review(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item(
+                        "estimated",
+                        60,
+                        Decimal("20"),
+                        usage_status=DataStatus.ESTIMATED,
+                    ),
+                    comparison_item("documented", 80, Decimal("10")),
+                ]
+            )
+        )
+        estimated = next(item for item in report.items if item.product_id == "estimated")
+        documented = next(item for item in report.items if item.product_id == "documented")
+
+        self.assertEqual(estimated.index_status, DataStatus.ESTIMATED)
+        self.assertTrue(estimated.needs_human_review)
+        self.assertIn(
+            "cost_per_use: value is an estimate",
+            estimated.review_reasons,
+        )
+        self.assertIn(
+            "benchmark: depends on an estimated cost per use",
+            estimated.review_reasons,
+        )
+        self.assertTrue(documented.needs_human_review)
+        self.assertIn(
+            "benchmark: depends on an estimated cost per use",
+            documented.review_reasons,
+        )
+        self.assertNotIn(
+            "cost_per_use: value is an estimate",
+            documented.review_reasons,
+        )
+        self.assertEqual(documented.index_status, DataStatus.ESTIMATED)
+        self.assertEqual(report.benchmark_status, DataStatus.ESTIMATED)
+        self.assertLess(documented.rank, estimated.rank)
+
+    def test_documented_costs_do_not_require_human_review(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("P1", 80, Decimal("10")),
+                    comparison_item("P2", 60, Decimal("20")),
+                ]
+            )
+        )
+
+        self.assertEqual(report.benchmark_status, DataStatus.DOCUMENTED)
+        self.assertTrue(
+            all(item.index_status == DataStatus.DOCUMENTED for item in report.items)
+        )
+        self.assertTrue(all(not item.needs_human_review for item in report.items))
+
+    def test_zero_and_unknown_costs_do_not_produce_indexes(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("P1", 80, Decimal("10")),
+                    comparison_item("P2", 60, Decimal("20")),
+                    comparison_item("zero", 50, Decimal("0")),
+                    comparison_item(
+                        "unknown",
+                        40,
+                        None,
+                        usage_units=None,
+                        usage_status=DataStatus.UNKNOWN,
+                    ),
+                ]
+            )
+        )
+        items = {item.product_id: item for item in report.items}
+
+        self.assertEqual(report.benchmark_product_count, 2)
+        self.assertIsNone(items["zero"].index_value)
+        self.assertEqual(
+            items["zero"].reason,
             "The ratio is undefined when cost per use is zero.",
+        )
+        self.assertIsNone(items["unknown"].index_value)
+        self.assertEqual(
+            items["unknown"].reason,
+            "A known cost per use is required.",
+        )
+
+    def test_insufficient_benchmark_suppresses_index(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("positive", 80, Decimal("10")),
+                    comparison_item("zero", 60, Decimal("0")),
+                ]
+            )
+        )
+        positive = next(item for item in report.items if item.product_id == "positive")
+
+        self.assertIsNone(report.benchmark_cost_per_use)
+        self.assertIsNone(positive.index_value)
+        self.assertEqual(
+            positive.reason,
+            "A benchmark needs at least 2 products with known cost per use.",
+        )
+        self.assertEqual(
+            report.items[1].reason,
+            "The ratio is undefined when cost per use is zero.",
+        )
+
+    def test_five_products_remove_benchmark_warning(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item(f"P{index}", 50, Decimal("10"))
+                    for index in range(1, 6)
+                ]
+            )
+        )
+
+        self.assertIsNone(report.benchmark_warning)
+
+    def test_equal_index_values_share_competition_rank(self) -> None:
+        report = compare_products(
+            ComparisonRequest(
+                items=[
+                    comparison_item("P1", 80, Decimal("10")),
+                    comparison_item("P2", 80, Decimal("10")),
+                    comparison_item("P3", 40, Decimal("10")),
+                ]
+            )
+        )
+        ranks = {item.product_id: item.rank for item in report.items}
+
+        self.assertEqual(ranks, {"P1": 1, "P2": 1, "P3": 3})
+
+    def test_comparisons_api_returns_benchmark_and_ranks(self) -> None:
+        request = ComparisonRequest(
+            items=[
+                comparison_item("P1", 80, Decimal("30")),
+                comparison_item("P2", 60, Decimal("10")),
+                comparison_item("P3", 40, Decimal("20")),
+            ]
+        )
+
+        response = TestClient(app).post(
+            "/comparisons",
+            json=request.model_dump(mode="json"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["benchmark_cost_per_use"], 2.0)
+        self.assertEqual(
+            {item["product_id"]: item["rank"] for item in body["items"]},
+            {"P1": 2, "P2": 1, "P3": 3},
         )
 
 

@@ -4,8 +4,7 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
-from schemas.cost import CostPerUseRequest, CostPerUseResult
-from schemas.product import DataStatus, Evidence, Pillar, ProductEvaluation
+from schemas.product import DataStatus, Evidence, Pillar
 
 
 class PillarScore(BaseModel):
@@ -32,22 +31,3 @@ class ScoreReport(BaseModel):
     review_reasons: List[str]
     methodology_version: str
     formula: str
-
-
-class PricePerformanceIndex(BaseModel):
-    value: Optional[float]
-    status: DataStatus
-    formula: str
-    units: str
-    reason: Optional[str]
-
-
-class PricePerformanceRequest(BaseModel):
-    evaluation: ProductEvaluation
-    cost: CostPerUseRequest
-
-
-class PricePerformanceReport(BaseModel):
-    quality: ScoreReport
-    cost_per_use: CostPerUseResult
-    price_performance_index: PricePerformanceIndex

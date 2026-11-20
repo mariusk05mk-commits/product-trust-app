@@ -2,14 +2,12 @@
 
 from fastapi import FastAPI
 
+from schemas.comparison import ComparisonReport, ComparisonRequest
 from schemas.cost import CostPerUseRequest, CostPerUseResult
 from schemas.product import ProductEvaluation
-from schemas.scoring import (
-    PricePerformanceReport,
-    PricePerformanceRequest,
-    ScoreReport,
-)
-from scoring.calculator import calculate_price_performance_index, calculate_score
+from schemas.scoring import ScoreReport
+from scoring.calculator import calculate_score
+from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
 
 app = FastAPI(
@@ -37,12 +35,6 @@ def cost_per_use(request: CostPerUseRequest) -> CostPerUseResult:
     return calculate_cost_per_use(request)
 
 
-@app.post("/price-performance", response_model=PricePerformanceReport)
-def price_performance(request: PricePerformanceRequest) -> PricePerformanceReport:
-    quality = calculate_score(request.evaluation)
-    cost = calculate_cost_per_use(request.cost)
-    return PricePerformanceReport(
-        quality=quality,
-        cost_per_use=cost,
-        price_performance_index=calculate_price_performance_index(quality, cost),
-    )
+@app.post("/comparisons", response_model=ComparisonReport)
+def compare(request: ComparisonRequest) -> ComparisonReport:
+    return compare_products(request)

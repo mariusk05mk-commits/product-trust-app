@@ -28,6 +28,7 @@ def calculate_cost_per_use(request: CostPerUseRequest) -> CostPerUseResult:
     return CostPerUseResult(
         purchase_price=request.purchase_price,
         currency=request.currency,
+        usage_unit_label=request.usage_unit_label,
         price_status=request.price_status,
         price_evidence=request.price_evidence,
         price_estimation_basis=request.price_estimation_basis,

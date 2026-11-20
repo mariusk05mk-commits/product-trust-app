@@ -15,7 +15,7 @@ Datenmodelle und deterministische Berechnung.
 - `agents/`: Reservierte Module fuer spaetere Analysen; es sind keine KI-Agenten
   oder kostenpflichtigen APIs implementiert.
 - `main.py`: FastAPI-Endpunkte fuer Health-Check, Score, Cost per Use und
-  Preis-Leistungs-Index.
+  Produktvergleiche.
 
 ## Bewertungsprinzip
 
@@ -36,11 +36,18 @@ unbekannt ist, wird kein Gesamtwert berechnet.
 
 Der Cost-per-Use-Rechner teilt Kaufpreis durch Nutzungseinheiten und rundet auf
 vier Dezimalstellen. Beide Eingaben können als belegt, geschätzt oder unbekannt
-gekennzeichnet werden. Unbekannte Werte ergeben keinen Cost-per-Use. Der
-Preis-Leistungs-Index ist der Rohquotient `Quality Score / Cost-per-Use`, auf
-vier Dezimalstellen gerundet (Quality-Punkte * Nutzung / Waehrungseinheit); er
-ist nicht benchmark-normalisiert und nur bei bekanntem Quality Score und
-Cost-per-Use definiert. Bei Cost-per-Use von null bleibt der Index undefiniert.
+gekennzeichnet werden. Unbekannte Werte ergeben keinen Cost-per-Use.
+
+Der Preis-Leistungs-Index (PLI) vergleicht nur Produkte derselben
+Vergleichsgruppe und Nutzungseinheit. Er wird als
+`PLI = Q / (CPU / CPU_benchmark) ^ 0.6` berechnet. `CPU_benchmark` ist der
+Median der bekannten, positiven Cost-per-Use-Werte der verglichenen Produkte;
+bei einer geraden Anzahl wird der Mittelwert der beiden mittleren Werte
+verwendet. Ein Benchmark erfordert mindestens zwei solche Produkte; bei weniger
+als fünf ist der Vergleich als indikativ gekennzeichnet. Bei `Q < 30` wird kein
+Index ausgewiesen. Exponent 0.6 und Qualitätsuntergrenze 30 sind feste
+Arbeitsannahmen der Methodik und keine empirisch validierten oder per API
+änderbaren Parameter. Der Index wird auf vier Dezimalstellen gerundet.
 
 Alle Berechnungen sind deterministisch. Diese technische Methodik ist noch
 kein inhaltlich validierter Bewertungsstandard. Ein synthetischer Testwert ist
@@ -49,6 +56,12 @@ Testdaten und keine echte Produktbewertung.
 Die Anwendung enthaelt keine Produktdaten und erzeugt keine Bewertungen,
 Quellen oder Produktfakten. Quellen und Bewertungen muessen spaeter unabhaengig
 recherchiert und nachvollziehbar eingegeben werden.
+
+Produktvergleiche sind nur innerhalb derselben Vergleichsgruppe sinnvoll; die
+Gruppe unterscheidet Produkttypen genauer als die grobe Kategorie Lebensmittel,
+Kosmetik oder Textilien. Cost per Use weist ausserdem die Nutzungseinheit aus
+(zum Beispiel Portion oder Anwendung), damit Kosten nur bei gleicher Einheit
+verglichen werden.
 
 ## Lokaler Start
 

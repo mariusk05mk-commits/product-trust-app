@@ -1,13 +1,12 @@
-"""Deterministic score and price-performance calculations."""
+"""Deterministic score and comparison calculations."""
 
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List
 
-from schemas.cost import CostPerUseResult
 from schemas.product import DataStatus, Pillar, ProductEvaluation
-from schemas.scoring import PillarScore, PricePerformanceIndex, ScoreReport
+from schemas.scoring import PillarScore, ScoreReport
 
-METHODOLOGY_VERSION = "2.0"
+METHODOLOGY_VERSION = "3.0"
 PILLAR_WEIGHTS = {
     Pillar.INGREDIENTS_MATERIALS: Decimal("0.35"),
     Pillar.SEALS_CERTIFICATIONS: Decimal("0.25"),
@@ -18,7 +17,6 @@ FORMULA = (
     "Quality Score = ingredients/materials * 0.35 + seals * 0.25 "
     "+ ESG * 0.20 + performance/LCA * 0.20; rounded to 2 decimals."
 )
-INDEX_FORMULA = "Price-performance index = Quality Score / Cost-per-Use."
 
 
 def calculate_score(evaluation: ProductEvaluation) -> ScoreReport:
@@ -98,56 +96,4 @@ def calculate_score(evaluation: ProductEvaluation) -> ScoreReport:
         review_reasons=review_reasons,
         methodology_version=METHODOLOGY_VERSION,
         formula=FORMULA,
-    )
-
-
-def calculate_price_performance_index(
-    quality: ScoreReport,
-    cost: CostPerUseResult,
-) -> PricePerformanceIndex:
-    """Return a raw quality-points-per-currency-unit-per-use ratio."""
-    data_status = (
-        DataStatus.UNKNOWN
-        if (
-            quality.overall_score is None
-            or quality.overall_status == DataStatus.UNKNOWN
-            or cost.cost_per_use is None
-            or cost.data_status == DataStatus.UNKNOWN
-        )
-        else (
-            DataStatus.ESTIMATED
-            if quality.overall_status == DataStatus.ESTIMATED
-            or cost.data_status == DataStatus.ESTIMATED
-            else DataStatus.DOCUMENTED
-        )
-    )
-    if data_status == DataStatus.UNKNOWN:
-        return PricePerformanceIndex(
-            value=None,
-            status=DataStatus.UNKNOWN,
-            formula=INDEX_FORMULA,
-            units="quality points * uses / currency unit",
-            reason="A complete quality score and known cost per use are required.",
-        )
-
-    cost_per_use = Decimal(str(cost.cost_per_use))
-    if cost_per_use == 0:
-        return PricePerformanceIndex(
-            value=None,
-            status=data_status,
-            formula=INDEX_FORMULA,
-            units="quality points * uses / currency unit",
-            reason="The ratio is undefined when cost per use is zero.",
-        )
-
-    index = (Decimal(str(quality.overall_score)) / cost_per_use).quantize(
-        Decimal("0.0001"),
-        rounding=ROUND_HALF_UP,
-    )
-    return PricePerformanceIndex(
-        value=float(index),
-        status=data_status,
-        formula=INDEX_FORMULA,
-        units="quality points * uses / currency unit",
-        reason=None,
     )

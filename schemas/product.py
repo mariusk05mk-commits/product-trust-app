@@ -2,9 +2,10 @@
 
 from datetime import date, datetime, timezone
 from enum import Enum
+import re
 from typing import List, Optional
 
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 
 class ProductCategory(str, Enum):
@@ -72,7 +73,18 @@ class Product(BaseModel):
     product_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
     category: ProductCategory
+    comparison_group: str
     brand: Optional[str] = None
+
+    @field_validator("comparison_group")
+    @classmethod
+    def normalize_comparison_group(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not re.fullmatch(r"[a-z0-9_-]+", normalized):
+            raise ValueError(
+                "Comparison group must use lowercase letters, digits, - or _."
+            )
+        return normalized
 
 
 class PillarAssessment(BaseModel):
