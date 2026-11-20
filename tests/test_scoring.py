@@ -26,7 +26,9 @@ from scoring.calculator import calculate_price_performance_index
 from scoring.cost_per_use import calculate_cost_per_use
 
 
-def synthetic_evidence(source_type: SourceType = SourceType.OTHER) -> Evidence:
+def synthetic_evidence(
+    source_type: SourceType = SourceType.OFFICIAL_AUTHORITY,
+) -> Evidence:
     return Evidence(
         statement="SYNTHETIC TEST DATA ONLY: evidence fixture.",
         source=SourceReference(
@@ -321,18 +323,24 @@ class PillarAssessmentValidationTests(unittest.TestCase):
         self.assertEqual(assessment.status, DataStatus.DOCUMENTED)
 
     def test_documented_score_rejects_restricted_sources_only(self) -> None:
-        for source_type in (
-            SourceType.MANUFACTURER_CLAIM,
-            SourceType.RETAIL_LISTING,
+        for sources in (
+            [SourceType.MANUFACTURER_CLAIM],
+            [SourceType.RETAIL_LISTING],
+            [SourceType.OTHER],
+            [SourceType.MANUFACTURER_CLAIM, SourceType.OTHER],
         ):
-            with self.subTest(source_type=source_type):
-                with self.assertRaises(ValidationError):
+            with self.subTest(sources=sources):
+                with self.assertRaises(ValidationError) as context:
                     PillarAssessment(
                         pillar=Pillar.ESG,
                         status=DataStatus.DOCUMENTED,
                         score=75,
-                        evidence=[synthetic_evidence(source_type)],
+                        evidence=[synthetic_evidence(source) for source in sources],
                     )
+                self.assertIn(
+                    "manufacturer_claim, retail_listing, and other are insufficient.",
+                    str(context.exception),
+                )
 
     def test_documented_score_accepts_qualifying_evidence_alongside_claims(self) -> None:
         assessment = PillarAssessment(
@@ -384,7 +392,10 @@ class PillarAssessmentValidationTests(unittest.TestCase):
         self.assertEqual(len(assessment.contradicting_evidence), 1)
 
     def test_human_review_requires_a_non_empty_reason(self) -> None:
-        with self.assertRaises(ValidationError):
+        with self.assertRaisesRegex(
+            ValidationError,
+            "Review reasons must not be blank\\.",
+        ):
             PillarAssessment(
                 pillar=Pillar.ESG,
                 status=DataStatus.DOCUMENTED,
@@ -394,6 +405,19 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                 review_reasons=["  "],
             )
 
+    def test_review_reasons_without_review_flag_are_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            ValidationError,
+            "Review reasons require needs_human_review to be true\\.",
+        ):
+            PillarAssessment(
+                pillar=Pillar.ESG,
+                status=DataStatus.DOCUMENTED,
+                score=75,
+                evidence=[synthetic_evidence()],
+                review_reasons=["SYNTHETIC TEST DATA ONLY: manual verification needed."],
+            )
+
     def test_human_review_with_reason_is_accepted(self) -> None:
         assessment = PillarAssessment(
             pillar=Pillar.ESG,
@@ -401,10 +425,14 @@ class PillarAssessmentValidationTests(unittest.TestCase):
             score=75,
             evidence=[synthetic_evidence()],
             needs_human_review=True,
-            review_reasons=["SYNTHETIC TEST DATA ONLY: manual verification needed."],
+            review_reasons=["  SYNTHETIC TEST DATA ONLY: manual verification needed.  "],
         )
 
         self.assertTrue(assessment.needs_human_review)
+        self.assertEqual(
+            assessment.review_reasons,
+            ["SYNTHETIC TEST DATA ONLY: manual verification needed."],
+        )
 
     def test_unknown_status_accepts_no_conflict_and_no_review(self) -> None:
         assessment = PillarAssessment(pillar=Pillar.ESG)

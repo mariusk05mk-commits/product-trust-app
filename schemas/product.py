@@ -90,6 +90,12 @@ class PillarAssessment(BaseModel):
 
     @model_validator(mode="after")
     def validate_score_basis(self) -> "PillarAssessment":
+        if any(not reason.strip() for reason in self.review_reasons):
+            raise ValueError("Review reasons must not be blank.")
+        if self.review_reasons and not self.needs_human_review:
+            raise ValueError("Review reasons require needs_human_review to be true.")
+        self.review_reasons = [reason.strip() for reason in self.review_reasons]
+
         if self.status == DataStatus.UNKNOWN:
             if self.contradicting_evidence:
                 raise ValueError("Unknown pillar data cannot include contradicting evidence.")
@@ -117,16 +123,21 @@ class PillarAssessment(BaseModel):
             if not self.evidence:
                 raise ValueError("A documented pillar score must include source-backed evidence.")
             acceptable_sources = {
-                SourceType.MANUFACTURER_CLAIM,
-                SourceType.RETAIL_LISTING,
+                SourceType.OFFICIAL_AUTHORITY,
+                SourceType.CERTIFICATION_BODY,
+                SourceType.PEER_REVIEWED,
+                SourceType.COMPANY_REPORT,
+                SourceType.NGO_REPORT,
             }
             if not any(
-                item.source.source_type not in acceptable_sources
+                item.source.source_type in acceptable_sources
                 for item in self.evidence
             ):
                 raise ValueError(
-                    "A documented pillar score must include evidence from a source "
-                    "other than a manufacturer claim or retail listing."
+                    "A documented pillar score must include evidence of type "
+                    "official_authority, certification_body, peer_reviewed, "
+                    "company_report, or ngo_report; manufacturer_claim, "
+                    "retail_listing, and other are insufficient."
                 )
             if self.estimation_basis is not None:
                 raise ValueError("Documented pillar data cannot include an estimation basis.")

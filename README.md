@@ -23,9 +23,11 @@ Datenmodelle und deterministische Berechnung.
 Inhaltsstoffe/Materialien 35 %, Siegel 25 %, ESG 20 % und Performance/LCA 20 %.
 Ergebnisse werden auf zwei Dezimalstellen gerundet. Ein belegter Saeulenscore
 erfordert mindestens einen Beleg mit Quelle, Herausgeber, URL und Abrufdatum.
-Herstellerangaben und Haendlerseiten allein gelten nicht als ausreichender
-Beleg fuer einen dokumentierten Score. Widerspruechliche Belege muessen an die
-menschliche Pruefung weitergegeben und mit einem Grund versehen werden.
+Als ausreichende Belege fuer einen dokumentierten Score gelten nur Behoerden,
+Zertifizierer, peer-reviewte Studien, Unternehmensberichte und NGO-Berichte.
+Herstellerangaben, Haendlerseiten und sonstige Quellen reichen nicht aus.
+Widerspruechliche Belege muessen an die menschliche Pruefung weitergegeben und
+mit einem Grund versehen werden.
 Schätzungen benötigen eine dokumentierte Berechnungsgrundlage und fließen
 gekennzeichnet in den Gesamtwert ein und markieren den Bericht ebenfalls fuer
 eine menschliche Pruefung. Der Bericht fasst Pruefgruende mit dem Saeulennamen
