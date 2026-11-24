@@ -40,6 +40,8 @@ def calculate_score(evaluation: ProductEvaluation) -> ScoreReport:
                 contradicting_evidence=[],
                 needs_human_review=False,
                 review_reasons=[],
+                rubric_version=None,
+                scoring_rationale=None,
                 estimation_basis=None,
             )
             continue
@@ -66,6 +68,8 @@ def calculate_score(evaluation: ProductEvaluation) -> ScoreReport:
             contradicting_evidence=assessment.contradicting_evidence,
             needs_human_review=assessment.needs_human_review,
             review_reasons=assessment.review_reasons,
+            rubric_version=assessment.rubric_version,
+            scoring_rationale=assessment.scoring_rationale,
             estimation_basis=assessment.estimation_basis,
         )
 

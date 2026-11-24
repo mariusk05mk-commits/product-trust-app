@@ -1,14 +1,48 @@
 """FastAPI application entry point."""
 
-from fastapi import FastAPI
+from pathlib import Path
+from typing import List
 
+from fastapi import FastAPI, HTTPException, Path as ApiPath, Query
+from fastapi.responses import FileResponse
+
+from data.audit_store import (
+    get_open_review_queue,
+    record_assessment_run,
+    record_source_verification,
+)
+from data.catalog_store import (
+    cache_product_lookup,
+    get_cached_product_lookup,
+    get_local_product_profile,
+    save_local_product_profile,
+)
+from data.research_store import (
+    cache_product_research,
+    get_cached_product_research,
+)
+from data.sources.open_facts import (
+    ProductLookupError,
+    lookup_product_by_barcode,
+)
+from data.sources.research_registry import get_research_sources
+from data.sources.verification import verify_source_metadata
+from schemas.catalog import ProductLookupResult
 from schemas.comparison import ComparisonReport, ComparisonRequest
 from schemas.cost import CostPerUseRequest, CostPerUseResult
-from schemas.product import ProductEvaluation
+from schemas.governance import ReviewQueueItem, SourceVerificationReport
+from schemas.product import ProductCategory, ProductEvaluation, SourceReference
+from schemas.research import (
+    ProductResearchReport,
+    ProductResearchRequest,
+    ResearchSourceInfo,
+)
 from schemas.scoring import ScoreReport
+from agents.orchestrator import run_product_research
 from scoring.calculator import calculate_score
 from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
+from scoring.source_review import apply_source_review
 
 app = FastAPI(
     title="Product Trust API",
@@ -18,6 +52,12 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+DEMO_PAGE = Path(__file__).resolve().parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+def demo_home() -> FileResponse:
+    return FileResponse(DEMO_PAGE)
 
 
 @app.get("/health")
@@ -25,9 +65,67 @@ def health_check() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/api/products/lookup/{barcode}", response_model=ProductLookupResult)
+async def product_lookup(
+    barcode: str = ApiPath(pattern=r"^(?:\d{8}|\d{12,14})$"),
+    category: ProductCategory = Query(default=ProductCategory.FOOD),
+    refresh: bool = Query(default=False),
+) -> ProductLookupResult:
+    if not refresh:
+        cached = get_cached_product_lookup(barcode, category)
+        if cached is not None and cached.found:
+            return cached
+        local_profile = get_local_product_profile(barcode, category)
+        if local_profile is not None:
+            return local_profile
+        if cached is not None:
+            return cached
+
+    try:
+        result = await lookup_product_by_barcode(barcode, category)
+    except ProductLookupError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    cached_result = cache_product_lookup(result)
+    if cached_result.found:
+        return cached_result
+    return get_local_product_profile(barcode, category) or cached_result
+
+
+@app.post("/api/research", response_model=ProductResearchReport)
+async def research_product(
+    request: ProductResearchRequest,
+    refresh: bool = Query(default=False),
+) -> ProductResearchReport:
+    if not refresh:
+        cached = get_cached_product_research(request.product)
+        if cached is not None:
+            return cached
+    report = await run_product_research(request.product)
+    return cache_product_research(request.product, report)
+
+
+@app.get("/api/research/sources", response_model=List[ResearchSourceInfo])
+def research_sources() -> List[ResearchSourceInfo]:
+    return get_research_sources()
+
+
 @app.post("/scores", response_model=ScoreReport)
 def score_product(evaluation: ProductEvaluation) -> ScoreReport:
-    return calculate_score(evaluation)
+    report, verifications = apply_source_review(
+        evaluation,
+        calculate_score(evaluation),
+    )
+    for _, source, verification in verifications:
+        record_source_verification(source, verification)
+    record_assessment_run(
+        evaluation.product.product_id,
+        evaluation.model_dump_json(),
+        report.model_dump_json(),
+        report.needs_human_review,
+        report.review_reasons,
+    )
+    save_local_product_profile(evaluation.product)
+    return report
 
 
 @app.post("/cost-per-use", response_model=CostPerUseResult)
@@ -37,4 +135,33 @@ def cost_per_use(request: CostPerUseRequest) -> CostPerUseResult:
 
 @app.post("/comparisons", response_model=ComparisonReport)
 def compare(request: ComparisonRequest) -> ComparisonReport:
-    return compare_products(request)
+    report = compare_products(request)
+    results_by_product = {result.product_id: result for result in report.items}
+    for item in request.items:
+        product_id = item.evaluation.product.product_id
+        result = results_by_product[product_id]
+        for assessment in item.evaluation.assessments:
+            for evidence in assessment.evidence + assessment.contradicting_evidence:
+                verification = verify_source_metadata(evidence.source)
+                record_source_verification(evidence.source, verification)
+        record_assessment_run(
+            product_id,
+            item.evaluation.model_dump_json(),
+            result.model_dump_json(),
+            result.needs_human_review,
+            result.review_reasons,
+        )
+        save_local_product_profile(item.evaluation.product)
+    return report
+
+
+@app.post("/sources/verify", response_model=SourceVerificationReport)
+def verify_source(source: SourceReference) -> SourceVerificationReport:
+    report = verify_source_metadata(source)
+    record_source_verification(source, report)
+    return report
+
+
+@app.get("/review-queue", response_model=List[ReviewQueueItem])
+def review_queue() -> List[ReviewQueueItem]:
+    return get_open_review_queue()

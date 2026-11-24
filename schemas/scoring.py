@@ -15,6 +15,8 @@ class PillarScore(BaseModel):
     contradicting_evidence: List[Evidence]
     needs_human_review: bool
     review_reasons: List[str]
+    rubric_version: Optional[str]
+    scoring_rationale: Optional[str]
     estimation_basis: Optional[str]
 
 

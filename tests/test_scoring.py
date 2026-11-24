@@ -1,16 +1,21 @@
 """Synthetic-only tests for scoring, cost-per-use, and comparison."""
 
-import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import os
+import tempfile
+import unittest
 from typing import Dict, Optional, Set
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from data.sources.verification import verify_source_metadata
 from main import app
 from schemas.comparison import ComparisonItem, ComparisonRequest
 from schemas.cost import CostPerUseRequest
+from schemas.governance import SourceVerificationStatus
 from schemas.product import (
     DataStatus,
     Evidence,
@@ -29,13 +34,16 @@ from scoring.cost_per_use import calculate_cost_per_use
 
 def synthetic_evidence(
     source_type: SourceType = SourceType.OFFICIAL_AUTHORITY,
+    url: str = "https://example.org/test-source",
 ) -> Evidence:
     return Evidence(
         statement="SYNTHETIC TEST DATA ONLY: evidence fixture.",
+        source_excerpt="SYNTHETIC TEST DATA ONLY: source excerpt.",
+        source_locator="SYNTHETIC TEST DATA ONLY: section 1.",
         source=SourceReference(
             title="SYNTHETIC TEST SOURCE",
             publisher="SYNTHETIC TEST DATA ONLY",
-            url="https://example.org/test-source",
+            url=url,
             source_type=source_type,
             accessed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
         ),
@@ -107,6 +115,68 @@ class SourceReferenceTests(unittest.TestCase):
         self.assertEqual(source.source_type, SourceType.OTHER)
 
 
+class EvidenceTraceabilityTests(unittest.TestCase):
+    def test_source_locator_is_required(self) -> None:
+        values = synthetic_evidence().model_dump()
+        del values["source_locator"]
+
+        with self.assertRaises(ValidationError):
+            Evidence(**values)
+
+    def test_source_excerpt_and_locator_cannot_be_blank(self) -> None:
+        evidence = synthetic_evidence()
+
+        for field in ("source_excerpt", "source_locator"):
+            with self.subTest(field=field):
+                values = evidence.model_dump()
+                values[field] = "   "
+                with self.assertRaises(ValidationError):
+                    Evidence(**values)
+
+
+class SourceVerificationTests(unittest.TestCase):
+    def test_trusted_https_source_passes_metadata_checks_only(self) -> None:
+        report = verify_source_metadata(
+            synthetic_evidence().source,
+            trusted_domains={"example.org"},
+        )
+
+        self.assertEqual(
+            report.status,
+            SourceVerificationStatus.METADATA_CHECKS_PASSED,
+        )
+        self.assertFalse(report.content_fetched)
+        self.assertIn("not independently verified", report.scope_note)
+
+    def test_unknown_domain_requires_review(self) -> None:
+        report = verify_source_metadata(
+            synthetic_evidence().source,
+            trusted_domains=set(),
+        )
+
+        self.assertEqual(report.status, SourceVerificationStatus.REVIEW_REQUIRED)
+        self.assertTrue(
+            any(
+                "not in the server-managed trust registry" in reason
+                for reason in report.review_reasons
+            )
+        )
+
+    def test_ineligible_source_type_requires_review(self) -> None:
+        report = verify_source_metadata(
+            synthetic_evidence(SourceType.MANUFACTURER_CLAIM).source,
+            trusted_domains={"example.org"},
+        )
+
+        self.assertEqual(report.status, SourceVerificationStatus.REVIEW_REQUIRED)
+        self.assertTrue(
+            any(
+                "cannot independently support" in reason
+                for reason in report.review_reasons
+            )
+        )
+
+
 def evaluation_with_scores(
     scores: Dict[Pillar, float],
     estimated_pillars: Optional[Set[Pillar]] = None,
@@ -148,6 +218,12 @@ def evaluation_with_scores(
                     if pillar in review_pillars or pillar in contradicting_pillars
                     else []
                 ),
+                scoring_rationale=(
+                    None
+                    if pillar in estimated_pillars
+                    else "SYNTHETIC TEST DATA ONLY: rubric rationale."
+                ),
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
                 estimation_basis=(
                     "SYNTHETIC TEST DATA ONLY: deterministic fixture."
                     if pillar in estimated_pillars
@@ -329,12 +405,14 @@ class ScoreCalculatorTests(unittest.TestCase):
                         status=DataStatus.DOCUMENTED,
                         score=75,
                         evidence=[synthetic_evidence()],
+                        scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
                     ),
                     PillarAssessment(
                         pillar=Pillar.ESG,
                         status=DataStatus.DOCUMENTED,
                         score=70,
                         evidence=[synthetic_evidence()],
+                        scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
                     ),
                 ],
             )
@@ -347,9 +425,39 @@ class PillarAssessmentValidationTests(unittest.TestCase):
             status=DataStatus.DOCUMENTED,
             score=75,
             evidence=[synthetic_evidence(SourceType.PEER_REVIEWED)],
+            rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
         )
 
         self.assertEqual(assessment.status, DataStatus.DOCUMENTED)
+
+    def test_documented_score_requires_a_rationale(self) -> None:
+        with self.assertRaisesRegex(
+            ValidationError,
+            "A documented pillar score must include its scoring rationale\\.",
+        ):
+            PillarAssessment(
+                pillar=Pillar.ESG,
+                status=DataStatus.DOCUMENTED,
+                score=75,
+                evidence=[synthetic_evidence()],
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            )
+
+    def test_documented_score_rationale_is_trimmed(self) -> None:
+        assessment = PillarAssessment(
+            pillar=Pillar.ESG,
+            status=DataStatus.DOCUMENTED,
+            score=75,
+            evidence=[synthetic_evidence()],
+            rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            scoring_rationale="  SYNTHETIC TEST DATA ONLY: rubric rationale.  ",
+        )
+
+        self.assertEqual(
+            assessment.scoring_rationale,
+            "SYNTHETIC TEST DATA ONLY: rubric rationale.",
+        )
 
     def test_documented_score_rejects_restricted_sources_only(self) -> None:
         for sources in (
@@ -365,6 +473,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                         status=DataStatus.DOCUMENTED,
                         score=75,
                         evidence=[synthetic_evidence(source) for source in sources],
+                        rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+                        scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
                     )
                 self.assertIn(
                     "manufacturer_claim, retail_listing, and other are insufficient.",
@@ -380,6 +490,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                 synthetic_evidence(SourceType.MANUFACTURER_CLAIM),
                 synthetic_evidence(SourceType.OFFICIAL_AUTHORITY),
             ],
+            rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
         )
 
         self.assertEqual(len(assessment.evidence), 2)
@@ -392,6 +504,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                 score=75,
                 evidence=[synthetic_evidence()],
                 contradicting_evidence=[synthetic_evidence()],
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+                scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
                 review_reasons=["SYNTHETIC TEST DATA ONLY: conflicting evidence."],
             )
 
@@ -404,6 +518,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                 evidence=[synthetic_evidence()],
                 contradicting_evidence=[synthetic_evidence()],
                 needs_human_review=True,
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+                scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
             )
 
     def test_contradicting_evidence_with_review_is_accepted(self) -> None:
@@ -415,6 +531,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
             contradicting_evidence=[synthetic_evidence()],
             needs_human_review=True,
             review_reasons=["SYNTHETIC TEST DATA ONLY: conflicting evidence."],
+            rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
         )
 
         self.assertTrue(assessment.needs_human_review)
@@ -432,6 +550,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
                 evidence=[synthetic_evidence()],
                 needs_human_review=True,
                 review_reasons=["  "],
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+                scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
             )
 
     def test_review_reasons_without_review_flag_are_rejected(self) -> None:
@@ -455,6 +575,8 @@ class PillarAssessmentValidationTests(unittest.TestCase):
             evidence=[synthetic_evidence()],
             needs_human_review=True,
             review_reasons=["  SYNTHETIC TEST DATA ONLY: manual verification needed.  "],
+            rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
         )
 
         self.assertTrue(assessment.needs_human_review)
@@ -474,6 +596,20 @@ class PillarAssessmentValidationTests(unittest.TestCase):
             PillarAssessment(
                 pillar=Pillar.ESG,
                 contradicting_evidence=[synthetic_evidence()],
+                rubric_version="SYNTHETIC_TEST_RUBRIC_V1",
+            )
+
+    def test_scored_assessment_requires_a_rubric_version(self) -> None:
+        with self.assertRaisesRegex(
+            ValidationError,
+            "must include a rubric version\\.",
+        ):
+            PillarAssessment(
+                pillar=Pillar.ESG,
+                status=DataStatus.DOCUMENTED,
+                score=75,
+                evidence=[synthetic_evidence()],
+                scoring_rationale="SYNTHETIC TEST DATA ONLY: rubric rationale.",
             )
 
     def test_unknown_status_rejects_human_review(self) -> None:
@@ -562,6 +698,24 @@ def comparison_item(
 
 
 class ComparisonTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._database_directory = tempfile.TemporaryDirectory()
+        self._environment = patch.dict(
+            os.environ,
+            {
+                "PRODUCT_TRUST_DATABASE": os.path.join(
+                    self._database_directory.name,
+                    "test.sqlite3",
+                ),
+                "PRODUCT_TRUST_TRUSTED_SOURCE_DOMAINS": "example.org",
+            },
+        )
+        self._environment.start()
+
+    def tearDown(self) -> None:
+        self._environment.stop()
+        self._database_directory.cleanup()
+
     def test_median_benchmark_normalizes_index_and_ranks(self) -> None:
         request = ComparisonRequest(
             items=[
@@ -842,6 +996,24 @@ class ComparisonTests(unittest.TestCase):
 
 
 class ScoresApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._database_directory = tempfile.TemporaryDirectory()
+        self._environment = patch.dict(
+            os.environ,
+            {
+                "PRODUCT_TRUST_DATABASE": os.path.join(
+                    self._database_directory.name,
+                    "test.sqlite3",
+                ),
+                "PRODUCT_TRUST_TRUSTED_SOURCE_DOMAINS": "example.org",
+            },
+        )
+        self._environment.start()
+
+    def tearDown(self) -> None:
+        self._environment.stop()
+        self._database_directory.cleanup()
+
     def test_scores_response_includes_review_fields(self) -> None:
         evaluation = evaluation_with_scores(
             {pillar: 80 for pillar in Pillar},
@@ -867,4 +1039,51 @@ class ScoresApiTests(unittest.TestCase):
         self.assertEqual(
             body["pillar_scores"]["esg"]["review_reasons"],
             ["SYNTHETIC TEST DATA ONLY: Source contradicts score."],
+        )
+        self.assertEqual(
+            body["pillar_scores"]["esg"]["rubric_version"],
+            "SYNTHETIC_TEST_RUBRIC_V1",
+        )
+        self.assertIn(
+            "SYNTHETIC TEST DATA ONLY: rubric rationale.",
+            body["pillar_scores"]["esg"]["scoring_rationale"],
+        )
+        queue_response = client.get("/review-queue")
+        self.assertEqual(queue_response.status_code, 200)
+        self.assertEqual(len(queue_response.json()), 1)
+        self.assertEqual(queue_response.json()[0]["product_id"], "test-only")
+
+    def test_source_verification_endpoint_reports_its_limited_scope(self) -> None:
+        response = TestClient(app).post(
+            "/sources/verify",
+            json=synthetic_evidence().source.model_dump(mode="json"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["status"],
+            SourceVerificationStatus.METADATA_CHECKS_PASSED.value,
+        )
+        self.assertFalse(response.json()["content_fetched"])
+
+    def test_untrusted_domain_marks_score_for_review(self) -> None:
+        evaluation = evaluation_with_scores(
+            {pillar: 80 for pillar in Pillar},
+        )
+        client = TestClient(app)
+        with patch.dict(os.environ, {"PRODUCT_TRUST_TRUSTED_SOURCE_DOMAINS": ""}):
+            response = client.post(
+                "/scores",
+                json=evaluation.model_dump(mode="json"),
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["needs_human_review"])
+        self.assertTrue(
+            any(
+                "url domain is not in the server-managed trust registry"
+                in reason.lower()
+                for reason in body["review_reasons"]
+            )
         )

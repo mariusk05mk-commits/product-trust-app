@@ -64,7 +64,17 @@ class Evidence(BaseModel):
     """A claim used in an assessment, tied to a traceable source."""
 
     statement: str = Field(min_length=1)
+    source_excerpt: str = Field(min_length=1)
+    source_locator: str = Field(min_length=1)
     source: SourceReference
+
+    @field_validator("statement", "source_excerpt", "source_locator")
+    @classmethod
+    def evidence_text_must_not_be_blank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Evidence text and source locator must not be blank.")
+        return normalized
 
 
 class Product(BaseModel):
@@ -98,6 +108,8 @@ class PillarAssessment(BaseModel):
     contradicting_evidence: List[Evidence] = Field(default_factory=list)
     needs_human_review: bool = False
     review_reasons: List[str] = Field(default_factory=list)
+    rubric_version: Optional[str] = None
+    scoring_rationale: Optional[str] = None
     estimation_basis: Optional[str] = None
 
     @model_validator(mode="after")
@@ -113,8 +125,15 @@ class PillarAssessment(BaseModel):
                 raise ValueError("Unknown pillar data cannot include contradicting evidence.")
             if self.needs_human_review:
                 raise ValueError("Unknown pillar data cannot require human review.")
-            if self.score is not None or self.estimation_basis is not None:
-                raise ValueError("Unknown pillar data cannot have a score or estimation basis.")
+            if (
+                self.score is not None
+                or self.estimation_basis is not None
+                or self.rubric_version is not None
+                or self.scoring_rationale is not None
+            ):
+                raise ValueError(
+                    "Unknown pillar data cannot have score or assessment metadata."
+                )
             return self
 
         if self.needs_human_review and not any(
@@ -130,8 +149,18 @@ class PillarAssessment(BaseModel):
 
         if self.score is None:
             raise ValueError("Documented and estimated pillar data must include a score.")
+        if not self.rubric_version or not self.rubric_version.strip():
+            raise ValueError(
+                "Documented and estimated pillar data must include a rubric version."
+            )
+        self.rubric_version = self.rubric_version.strip()
 
         if self.status == DataStatus.DOCUMENTED:
+            if not self.scoring_rationale or not self.scoring_rationale.strip():
+                raise ValueError(
+                    "A documented pillar score must include its scoring rationale."
+                )
+            self.scoring_rationale = self.scoring_rationale.strip()
             if not self.evidence:
                 raise ValueError("A documented pillar score must include source-backed evidence.")
             acceptable_sources = {
@@ -153,8 +182,12 @@ class PillarAssessment(BaseModel):
                 )
             if self.estimation_basis is not None:
                 raise ValueError("Documented pillar data cannot include an estimation basis.")
-        elif not self.estimation_basis or not self.estimation_basis.strip():
-            raise ValueError("An estimated pillar score must include its estimation basis.")
+        else:
+            if not self.estimation_basis or not self.estimation_basis.strip():
+                raise ValueError(
+                    "An estimated pillar score must include its estimation basis."
+                )
+            self.estimation_basis = self.estimation_basis.strip()
         return self
 
 

@@ -13,6 +13,7 @@ from schemas.product import DataStatus
 from schemas.scoring import ScoreReport
 from scoring.calculator import calculate_score
 from scoring.cost_per_use import calculate_cost_per_use
+from scoring.source_review import apply_source_review
 
 PLI_EXPONENT = Decimal("0.6")
 MIN_QUALITY_FOR_INDEX = Decimal("30")
@@ -45,7 +46,10 @@ def compare_products(request: ComparisonRequest) -> ComparisonReport:
     benchmark_is_estimated = False
 
     for item in request.items:
-        quality = calculate_score(item.evaluation)
+        quality, _ = apply_source_review(
+            item.evaluation,
+            calculate_score(item.evaluation),
+        )
         cost = calculate_cost_per_use(item.cost)
         cpu = (
             Decimal(str(cost.cost_per_use))

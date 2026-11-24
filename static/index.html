@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f2">
+  <title>Product Trust – Produktbewertung</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #19332c;
+      --muted: #64746e;
+      --line: #dce5df;
+      --paper: #ffffff;
+      --canvas: #f5f7f2;
+      --green: #19745b;
+      --green-dark: #11533f;
+      --mint: #e7f4ed;
+      --amber: #fff3d8;
+      --red: #9c3d32;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--canvas); color: var(--ink); }
+    button, input, select, textarea { font: inherit; }
+    a { color: var(--green-dark); }
+    .topbar {
+      align-items: center;
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      padding: 16px max(24px, calc((100% - 1180px) / 2));
+    }
+    .brand { align-items: center; display: flex; gap: 11px; font-weight: 750; }
+    .brand-mark {
+      align-items: center;
+      background: var(--green);
+      border-radius: 10px;
+      color: white;
+      display: inline-flex;
+      height: 34px;
+      justify-content: center;
+      width: 34px;
+    }
+    .topbar a { font-size: 14px; text-decoration: none; }
+    main { margin: 0 auto; max-width: 900px; padding: 38px 24px 70px; }
+    .intro { margin-bottom: 26px; max-width: 720px; }
+    .eyebrow {
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    h1 { font-size: clamp(30px, 4vw, 43px); letter-spacing: -.04em; line-height: 1.08; margin: 10px 0; }
+    .intro p { color: var(--muted); line-height: 1.6; margin: 0; }
+    .layout { display: grid; gap: 18px; }
+    .panel, .result-panel { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+    .panel { padding: 24px; }
+    .section-heading { align-items: baseline; display: flex; gap: 12px; justify-content: space-between; margin-bottom: 16px; }
+    h2 { font-size: 19px; letter-spacing: -.02em; margin: 0; }
+    h3 { font-size: 15px; margin: 0; }
+    .section-heading span, .help, .muted { color: var(--muted); font-size: 13px; }
+    .steps { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 20px; }
+    .step-chip { align-items: center; background: #edf2ee; border-radius: 999px; color: var(--muted); display: inline-flex; font-size: 12px; font-weight: 650; gap: 7px; padding: 7px 11px; }
+    .step-chip b { align-items: center; background: #fff; border-radius: 50%; display: inline-flex; height: 20px; justify-content: center; width: 20px; }
+    .step-chip.active { background: var(--mint); color: var(--green-dark); }
+    .workflow-section { padding: 21px 0; }
+    .workflow-section + .workflow-section { border-top: 1px solid var(--line); }
+    .step-heading { align-items: flex-start; display: flex; gap: 12px; margin-bottom: 17px; }
+    .step-number { align-items: center; background: var(--mint); border-radius: 50%; color: var(--green-dark); display: inline-flex; flex: 0 0 30px; font-weight: 750; height: 30px; justify-content: center; }
+    .step-heading p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 5px 0 0; }
+    .lookup-row { align-items: end; display: grid; gap: 12px; grid-template-columns: minmax(150px, .7fr) minmax(220px, 1.2fr) auto; }
+    .field { display: grid; gap: 7px; }
+    .field label, .field-label { font-size: 13px; font-weight: 650; }
+    input, select, textarea {
+      background: white;
+      border: 1px solid #cbd7d0;
+      border-radius: 9px;
+      color: var(--ink);
+      min-height: 42px;
+      outline: none;
+      padding: 10px 12px;
+      width: 100%;
+    }
+    textarea { min-height: 78px; resize: vertical; }
+    input:focus, select:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px #19745b20; }
+    .button {
+      align-items: center;
+      background: var(--green);
+      border: 0;
+      border-radius: 9px;
+      color: #fff;
+      cursor: pointer;
+      display: inline-flex;
+      font-weight: 700;
+      justify-content: center;
+      min-height: 42px;
+      padding: 0 16px;
+      white-space: nowrap;
+    }
+    .button:hover { background: var(--green-dark); }
+    .button:disabled { cursor: wait; opacity: .65; }
+    .button[hidden] { display: none; }
+    .subtle-button { background: white; border: 1px solid var(--line); color: var(--ink); }
+    .lookup-status { margin-top: 10px; min-height: 22px; }
+    .lookup-status.error { color: var(--red); }
+    .catalog-card { background: #f7faf7; border: 1px solid var(--line); border-radius: 12px; margin-top: 12px; padding: 15px; }
+    .catalog-card[hidden] { display: none; }
+    .catalog-card p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 8px 0 0; }
+    .catalog-card .catalog-title { color: var(--ink); font-size: 15px; font-weight: 700; }
+    .research-status { margin-top: 12px; min-height: 20px; }
+    .research-status.error { color: var(--red); }
+    .research-results { display: grid; gap: 10px; margin-top: 12px; }
+    .research-results[hidden] { display: none; }
+    .agent-result { border: 1px solid var(--line); border-radius: 10px; padding: 13px; }
+    .agent-result h3 { margin-bottom: 7px; }
+    .agent-result p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 7px 0; }
+    .agent-status { border-radius: 999px; display: inline-block; font-size: 11px; margin-left: 6px; padding: 3px 7px; }
+    .agent-status.complete { background: var(--mint); color: var(--green-dark); }
+    .agent-status.needs_review, .agent-status.failed { background: var(--amber); color: #684c15; }
+    .agent-source { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .research-finding { background: #f7faf7; border-radius: 8px; margin-top: 9px; padding: 10px; }
+    .research-finding strong { font-size: 13px; }
+    .product-fields { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+    .product-editor[hidden], .assessment-section[hidden] { display: none; }
+    .catalog-card[hidden], .catalog-card a[hidden] { display: none; }
+    .divider { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+    .rubric-box { background: #f7faf7; border: 1px solid var(--line); border-radius: 11px; margin: 15px 0 18px; padding: 14px; }
+    .rubric-box p { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 7px 0 12px; }
+    .rubric-box details { margin-top: 12px; }
+    .rubric-box summary, .evidence-details summary { color: var(--green-dark); cursor: pointer; font-size: 13px; font-weight: 700; }
+    .rubric-box .field { margin-top: 12px; }
+    .pillar-list { display: grid; gap: 12px; }
+    .pillar-card { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .pillar-head { align-items: center; background: #fbfcfa; display: flex; gap: 12px; justify-content: space-between; padding: 13px 15px; }
+    .pillar-head p { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 4px 0 0; max-width: 480px; }
+    .pillar-head select { flex: 0 0 230px; }
+    .pillar-body { border-top: 1px solid var(--line); display: grid; gap: 13px; padding: 15px; }
+    .pillar-body[hidden] { display: none; }
+    .pillar-body .two-col { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+    .evidence-box { background: #f7faf7; border-radius: 10px; display: grid; gap: 12px; padding: 13px; }
+    .evidence-box h4 { font-size: 13px; margin: 0; }
+    .evidence-details { border-top: 1px solid var(--line); padding-top: 12px; }
+    .evidence-details .evidence-box { margin-top: 12px; }
+    .status-note { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
+    .review-check { align-items: center; display: flex; gap: 9px; font-size: 13px; }
+    .review-check input { accent-color: var(--green); min-height: 0; width: auto; }
+    .form-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+    .result-panel { overflow: hidden; }
+    .result-head { border-bottom: 1px solid var(--line); padding: 20px; }
+    .result-head p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 7px 0 0; }
+    .result-content { padding: 20px; }
+    .empty-state { align-items: center; color: var(--muted); display: flex; flex-direction: column; min-height: 150px; justify-content: center; text-align: center; }
+    .empty-icon { align-items: center; background: var(--mint); border-radius: 50%; color: var(--green); display: flex; font-size: 24px; height: 50px; justify-content: center; margin-bottom: 12px; width: 50px; }
+    .score-overview { align-items: center; background: var(--mint); border-radius: 12px; display: flex; gap: 15px; margin-bottom: 16px; padding: 17px; }
+    .score-number { color: var(--green-dark); font-size: 38px; font-weight: 800; letter-spacing: -.05em; line-height: 1; }
+    .score-overview p { color: var(--muted); font-size: 12px; margin: 5px 0 0; }
+    .warning { background: var(--amber); border-radius: 10px; color: #684c15; font-size: 13px; line-height: 1.5; margin-bottom: 14px; padding: 13px; }
+    .warning ul { margin: 7px 0 0; padding-left: 18px; }
+    .pillar-result { border-bottom: 1px solid var(--line); padding: 12px 0; }
+    .pillar-result:last-child { border-bottom: 0; }
+    .result-row { align-items: center; display: flex; justify-content: space-between; }
+    .result-row strong { font-size: 14px; }
+    .result-row span { color: var(--muted); font-size: 12px; }
+    .result-reason { color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 6px; }
+    .weight { color: var(--muted); font-size: 11px; }
+    .status-badge { border-radius: 999px; display: inline-block; font-size: 11px; margin-left: 5px; padding: 3px 7px; }
+    .status-badge.estimated { background: var(--amber); color: #684c15; }
+    .status-badge.documented { background: var(--mint); color: var(--green-dark); }
+    .result-link { display: inline-block; font-size: 13px; margin-top: 14px; }
+    .error-box { background: #fff0ed; border: 1px solid #f1c7c0; border-radius: 10px; color: var(--red); font-size: 13px; line-height: 1.5; padding: 13px; white-space: pre-wrap; }
+    .footnote { color: var(--muted); font-size: 11px; line-height: 1.5; margin-top: 15px; }
+    @media (max-width: 600px) {
+      main { padding: 27px 15px 48px; }
+      .topbar { padding: 13px 15px; }
+      .panel { padding: 17px; }
+      .lookup-row, .product-fields, .pillar-body .two-col { grid-template-columns: 1fr; }
+      .pillar-head { align-items: stretch; flex-direction: column; }
+      .pillar-head select { flex-basis: auto; width: 100%; }
+      .section-heading { align-items: start; flex-direction: column; gap: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">✓</span><span>Product Trust</span></div>
+    <a href="/docs">API-Dokumentation ↗</a>
+  </header>
+
+  <main>
+    <section class="intro">
+      <div class="eyebrow">Produktcheck · Demo</div>
+      <h1>Was steckt in deinem Produkt?</h1>
+      <p>Produkt finden, vier Bereiche prüfen und eine nachvollziehbare Gesamtbewertung erhalten. Unbekanntes bleibt offen; vorläufige Schätzungen werden klar gekennzeichnet.</p>
+    </section>
+
+    <nav class="steps" aria-label="Ablauf">
+      <span class="step-chip active" id="step-chip-1"><b>1</b> Produkt finden</span>
+      <span class="step-chip" id="step-chip-2"><b>2</b> Bereiche prüfen</span>
+      <span class="step-chip" id="step-chip-3"><b>3</b> Ergebnis ansehen</span>
+    </nav>
+
+    <div class="layout">
+      <form class="panel" id="assessment-form">
+        <input id="product-id" type="hidden">
+        <section class="workflow-section">
+          <div class="step-heading">
+            <span class="step-number">1</span>
+            <div><h2>Produkt finden</h2><p>Barcode manuell eingeben, um öffentliche Produktangaben zu suchen – kein Scanner erforderlich.</p></div>
+          </div>
+          <div class="lookup-row">
+            <div class="field">
+              <label for="category">Produktbereich</label>
+              <select id="category" required>
+                <option value="food">Lebensmittel</option>
+                <option value="cosmetics">Kosmetik</option>
+                <option value="textiles">Textilien</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="barcode">Barcode / GTIN</label>
+              <input id="barcode" inputmode="numeric" autocomplete="off" pattern="(?:[0-9]{8}|[0-9]{12,14})" placeholder="8, 12, 13 oder 14 Ziffern">
+            </div>
+            <button class="button" id="lookup-button" type="button">Produkt suchen</button>
+          </div>
+          <p class="help">Kein Barcode oder kein Treffer? Du kannst den Produktnamen auch manuell eingeben.</p>
+          <button class="button subtle-button" id="manual-button" type="button">Ohne Barcode fortfahren</button>
+          <button class="button subtle-button" id="refresh-button" type="button" hidden>Katalog erneut abfragen</button>
+          <div class="lookup-status help" id="lookup-status" aria-live="polite"></div>
+          <section class="catalog-card" id="catalog-card" hidden aria-live="polite">
+            <div class="catalog-title" id="catalog-title"></div>
+            <p id="catalog-details"></p>
+            <p id="catalog-disclaimer"></p>
+            <a id="catalog-source" class="result-link" target="_blank" rel="noopener noreferrer">Katalogeintrag öffnen ↗</a>
+          </section>
+        </section>
+
+        <section class="workflow-section product-editor" id="product-editor" hidden>
+          <div class="step-heading">
+            <span class="step-number">✓</span>
+            <div><h2>Produktangaben prüfen</h2><p>Bitte bestätige oder ergänze Name und Marke, bevor du fortfährst.</p></div>
+          </div>
+          <div class="product-fields">
+            <div class="field">
+              <label for="product-name">Produktname</label>
+              <input id="product-name" required placeholder="Produktname">
+            </div>
+            <div class="field">
+              <label for="brand">Marke / Hersteller (optional)</label>
+              <input id="brand" placeholder="Marke oder Hersteller">
+            </div>
+          </div>
+          <div class="research-controls">
+            <button class="button subtle-button" id="research-button" type="button">Quellen recherchieren</button>
+            <button class="button subtle-button" id="research-refresh-button" type="button" hidden>Recherche aktualisieren</button>
+            <p class="help">Produktname, Marke und ggf. GTIN werden für die Websuche an Tavily gesendet. KI-Zusammenfassungen und Treffer sind Hinweise, keine geprüften Produktnachweise.</p>
+            <div class="research-status help" id="research-status" aria-live="polite"></div>
+            <div class="research-results" id="research-results" hidden aria-live="polite"></div>
+          </div>
+          <p class="help">Nach dem Absenden einer Bewertung werden Barcode, Name und Marke in der lokalen Produktakte dieser App-Installation gemerkt – nicht öffentlich geteilt.</p>
+        </section>
+
+        <section class="workflow-section assessment-section" id="assessment-section" hidden>
+          <div class="step-heading">
+            <span class="step-number">2</span>
+            <div><h2>Vier Bereiche prüfen</h2><p>Nur bewerten, was du begründen kannst. Sonst „Nicht genügend Daten“ auswählen.</p></div>
+          </div>
+          <div class="rubric-box">
+            <strong>Recherche und Bewertung bleiben nachvollziehbar getrennt.</strong>
+            <p>Die Herkunftsrecherche kann geschützte Namen finden; die übrigen Agenten zeigen derzeit ihre vorgesehenen Quellen, sind aber noch nicht angebunden. Ein Register- oder Katalogtreffer ist kein Produktnachweis und erzeugt keinen automatischen Score.</p>
+            <details>
+              <summary>Rubrik-Version angeben (für bewertete Bereiche)</summary>
+              <div class="field">
+                <label for="rubric-version">Rubrik-Version</label>
+                <input id="rubric-version" placeholder="z. B. meine-rubrik-1.0">
+              </div>
+              <p>Eine fachlich freigegebene Rubrik ist noch nicht hinterlegt. Für jeden bewerteten Bereich ist die verwendete Rubrik-Version erforderlich.</p>
+            </details>
+          </div>
+          <div class="pillar-list" id="pillar-list"></div>
+          <div class="form-actions">
+            <button class="button" id="submit-button" type="submit">Gesamtbewertung ansehen</button>
+          </div>
+        </section>
+      </form>
+
+      <aside class="result-panel" aria-live="polite">
+        <div class="result-head">
+          <h2>3. Dein Ergebnis</h2>
+          <p>Der Gesamtwert wird nur berechnet, wenn für alle vier Bereiche Daten vorliegen. Schätzungen sind vorläufig und werden zur Prüfung markiert.</p>
+        </div>
+        <div class="result-content" id="result-content">
+          <div class="empty-state">
+            <div class="empty-icon" aria-hidden="true">↗</div>
+            <strong>Noch kein Ergebnis</strong>
+            <p>Finde zuerst ein Produkt und prüfe dann die vier Bereiche.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <p class="footnote">Produktdaten stammen gegebenenfalls aus gemeinschaftlich gepflegten Open-Facts-Katalogen und können fehlerhaft oder unvollständig sein. Ein Katalogtreffer ist weder eine verifizierte Produktidentität noch ein Bewertungsbeleg. Bild-Erkennung und automatische Siegel-/Unternehmensanalyse sind in dieser Demo nicht verfügbar.</p>
+  </main>
+
+  <script>
+    const pillars = [
+      ["ingredients_materials", "Inhaltsstoffe / Materialien", "Was steckt drin? Zutaten, Inhaltsstoffe oder verwendete Materialien.", "35 %"],
+      ["seals_certifications", "Siegel und Zertifizierungen", "Welche Siegel sind auf dem Produkt? Was bestätigen sie und wer vergibt sie?", "25 %"],
+      ["esg", "Verantwortung des Unternehmens (ESG)", "Wie geht der Hersteller mit Umwelt, Menschen und guter Unternehmensführung um?", "20 %"],
+      ["performance_lca", "Leistung und Lebenszyklus", "Wie gut funktioniert das Produkt und welche Umweltwirkungen entstehen über seinen Lebensweg?", "20 %"],
+    ];
+    const sourceTypes = [
+      ["official_authority", "Behörde / offizielle Stelle"],
+      ["certification_body", "Zertifizierer"],
+      ["peer_reviewed", "Peer-reviewte Studie"],
+      ["company_report", "Unternehmensbericht"],
+      ["ngo_report", "NGO-Bericht"],
+      ["manufacturer_claim", "Herstellerangabe"],
+      ["retail_listing", "Händlerseite"],
+      ["other", "Sonstige"],
+    ];
+    const pillarList = document.getElementById("pillar-list");
+    const form = document.getElementById("assessment-form");
+
+    function makeField(labelText, name, type = "text", placeholder = "") {
+      const wrapper = document.createElement("div");
+      wrapper.className = "field";
+      const label = document.createElement("label");
+      label.textContent = labelText;
+      label.htmlFor = name;
+      const input = type === "textarea"
+        ? document.createElement("textarea")
+        : document.createElement("input");
+      input.id = name;
+      input.dataset.field = name.split("-").slice(1).join("-");
+      if (type !== "textarea") input.type = type;
+      input.placeholder = placeholder;
+      wrapper.append(label, input);
+      return wrapper;
+    }
+
+    for (const [pillar, title, description, weight] of pillars) {
+      const card = document.createElement("section");
+      card.className = "pillar-card";
+      card.dataset.pillar = pillar;
+      const head = document.createElement("div");
+      head.className = "pillar-head";
+      const heading = document.createElement("div");
+      const headingTitle = document.createElement("h3");
+      headingTitle.textContent = title;
+      const weightLabel = document.createElement("span");
+      weightLabel.className = "weight";
+      weightLabel.textContent = weight;
+      const caption = document.createElement("p");
+      caption.textContent = description;
+      heading.append(headingTitle, weightLabel, caption);
+      const status = document.createElement("select");
+      status.dataset.field = "status";
+      status.setAttribute("aria-label", `${title}: Datenlage`);
+      for (const [value, labelText] of [
+        ["unknown", "Nicht genügend Daten"],
+        ["documented", "Mit Quelle belegt"],
+        ["estimated", "Vorläufig geschätzt"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = labelText;
+        status.append(option);
+      }
+      head.append(heading, status);
+
+      const body = document.createElement("div");
+      body.className = "pillar-body";
+      body.hidden = true;
+      const statusNote = document.createElement("p");
+      statusNote.className = "status-note";
+      statusNote.textContent = "Ohne verlässliche Grundlage bleibt dieser Bereich offen. Eine Schätzung wird im Ergebnis deutlich als vorläufig markiert.";
+      const scoreFields = document.createElement("div");
+      scoreFields.className = "two-col";
+      const scoreField = makeField("Score (0–100)", `${pillar}-score`, "number", "0–100");
+      scoreField.querySelector("input").min = "0";
+      scoreField.querySelector("input").max = "100";
+      scoreField.querySelector("input").step = "any";
+      scoreFields.append(
+        scoreField,
+        makeField("Kurz erklärt: Warum diese Bewertung?", `${pillar}-rationale`, "textarea", "Fasse die Bewertung verständlich zusammen"),
+        makeField("Schätzungsgrundlage", `${pillar}-basis`, "textarea", "Erkläre die Schätzung"),
+      );
+      const evidence = document.createElement("div");
+      evidence.className = "evidence-box";
+      const evidenceTitle = document.createElement("h4");
+      evidenceTitle.textContent = "Belegstelle";
+      const sourceGrid = document.createElement("div");
+      sourceGrid.className = "two-col";
+      sourceGrid.append(
+        makeField("Beleg / Aussage", `${pillar}-statement`, "text", "Welche Aussage wird gestützt?"),
+        makeField("Quellentitel", `${pillar}-title`, "text", "Titel der Quelle"),
+        makeField("Herausgeber", `${pillar}-publisher`, "text", "Herausgeber / Organisation"),
+        makeField("Quellen-URL", `${pillar}-url`, "url", "https://…"),
+        makeField("Quellenausschnitt", `${pillar}-excerpt`, "textarea", "Relevanter Originalausschnitt"),
+        makeField("Fundstelle", `${pillar}-locator`, "text", "Abschnitt, Seite oder Tabelle"),
+        makeField("Abrufdatum", `${pillar}-accessed`, "datetime-local"),
+        makeField("Veröffentlichungsdatum (optional)", `${pillar}-published`, "date"),
+      );
+      const typeField = document.createElement("div");
+      typeField.className = "field";
+      const typeLabel = document.createElement("label");
+      typeLabel.textContent = "Quellentyp";
+      const typeSelect = document.createElement("select");
+      typeSelect.dataset.field = "source-type";
+      const emptyType = document.createElement("option");
+      emptyType.value = "";
+      emptyType.textContent = "Quellentyp auswählen";
+      emptyType.disabled = true;
+      emptyType.selected = true;
+      typeSelect.append(emptyType);
+      for (const [value, labelText] of sourceTypes) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = labelText;
+        typeSelect.append(option);
+      }
+      typeField.append(typeLabel, typeSelect);
+      sourceGrid.prepend(typeField);
+      evidence.append(evidenceTitle, sourceGrid);
+      const evidenceDetails = document.createElement("details");
+      evidenceDetails.className = "evidence-details";
+      const evidenceSummary = document.createElement("summary");
+      evidenceSummary.textContent = "Quelle und genaue Fundstelle ergänzen";
+      evidenceDetails.append(evidenceSummary, evidence);
+
+      const reviewLabel = document.createElement("label");
+      reviewLabel.className = "review-check";
+      const reviewToggle = document.createElement("input");
+      reviewToggle.type = "checkbox";
+      reviewToggle.dataset.field = "needs-review";
+      const reviewText = document.createElement("span");
+      reviewText.textContent = "Menschliche Prüfung erforderlich";
+      reviewLabel.append(reviewToggle, reviewText);
+      const reviewReason = makeField(
+        "Prüfgrund",
+        `${pillar}-review-reason`,
+        "text",
+        "Konkreter Grund"
+      );
+      reviewReason.hidden = true;
+
+      body.append(statusNote, scoreFields, evidenceDetails, reviewLabel, reviewReason);
+      card.append(head, body);
+      pillarList.append(card);
+
+      const setAccessedDefault = () => {
+        const accessed = card.querySelector('[data-field="accessed"]');
+        if (!accessed.value) {
+          const now = new Date();
+          const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+          accessed.value = local.toISOString().slice(0, 16);
+        }
+      };
+      status.addEventListener("change", () => {
+        body.hidden = status.value === "unknown";
+        const documented = status.value === "documented";
+        const score = card.querySelector('[data-field="score"]');
+        const rationale = card.querySelector('[data-field="rationale"]');
+        const basis = card.querySelector('[data-field="basis"]');
+        const evidenceDetails = card.querySelector(".evidence-details");
+        const sourceType = card.querySelector('[data-field="source-type"]');
+        score.required = status.value !== "unknown";
+        rationale.required = documented;
+        basis.required = status.value === "estimated";
+        sourceType.required = documented;
+        evidenceDetails.hidden = !documented;
+        evidenceDetails.open = documented;
+        for (const fieldName of [
+          "statement", "title", "publisher", "url", "excerpt", "locator", "accessed",
+        ]) {
+          card.querySelector(`[data-field="${fieldName}"]`).required = documented;
+        }
+        setAccessedDefault();
+        syncReviewFields(card);
+      });
+      reviewToggle.addEventListener("change", () => syncReviewFields(card));
+    }
+
+    function syncReviewFields(card) {
+      const toggle = card.querySelector('[data-field="needs-review"]');
+      const reason = card.querySelector('[data-field="review-reason"]');
+      reason.closest(".field").hidden = !toggle.checked;
+      reason.required = toggle.checked;
+    }
+
+    function showLookupStatus(message, isError = false) {
+      const status = document.getElementById("lookup-status");
+      status.textContent = message;
+      status.classList.toggle("error", isError);
+    }
+
+    async function readApiResponse(response, action) {
+      try {
+        return JSON.parse(await response.text());
+      } catch {
+        throw new Error(
+          `${action}: leere oder ungültige Serverantwort (HTTP ${response.status}). Prüfe, ob der Port-8001-Tunnel auf die laufende App zeigt.`
+        );
+      }
+    }
+
+    function slugify(value) {
+      return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    }
+
+    function syncWorkflow() {
+      const hasName = Boolean(document.getElementById("product-name").value.trim());
+      const editorVisible = !document.getElementById("product-editor").hidden;
+      document.getElementById("assessment-section").hidden = !hasName;
+      document.getElementById("step-chip-1").classList.toggle("active", !hasName);
+      document.getElementById("step-chip-2").classList.toggle("active", editorVisible && hasName);
+      document.getElementById("step-chip-3").classList.toggle(
+        "active",
+        document.getElementById("result-content").dataset.hasResult === "true"
+      );
+      if (hasName && !/^(?:\d{8}|\d{12,14})$/.test(document.getElementById("barcode").value.trim())) {
+        document.getElementById("product-id").value = `manual-${slugify(document.getElementById("product-name").value) || "produkt"}`;
+      }
+    }
+
+    function clearResultIfStale() {
+      const result = document.getElementById("result-content");
+      if (result.dataset.hasResult !== "true") return;
+      result.replaceChildren();
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      const icon = document.createElement("div");
+      icon.className = "empty-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "↗";
+      const title = document.createElement("strong");
+      title.textContent = "Bewertung aktualisiert";
+      const message = document.createElement("p");
+      message.textContent = "Berechne die Bewertung erneut, um die Änderungen zu sehen.";
+      empty.append(icon, title, message);
+      result.append(empty);
+      result.dataset.hasResult = "false";
+      syncWorkflow();
+    }
+
+    function showProductEditor() {
+      document.getElementById("product-editor").hidden = false;
+      syncWorkflow();
+    }
+
+    function showCatalogResult(data) {
+      const card = document.getElementById("catalog-card");
+      card.hidden = false;
+      const title = document.getElementById("catalog-title");
+      const details = document.getElementById("catalog-details");
+      title.textContent = data.found
+        ? `${data.provider_name}: ${data.product_name || "Name fehlt im Katalog"}`
+        : `Kein Eintrag bei ${data.provider_name}`;
+      const values = [];
+      if (data.brand) values.push(`Marke: ${data.brand}`);
+      if (data.categories.length) values.push(`Kategorien: ${data.categories.join(", ")}`);
+      if (data.labels.length) values.push(`Labels: ${data.labels.join(", ")}`);
+      if (data.ingredients_text) values.push(`Zutaten: ${data.ingredients_text}`);
+      if (data.nutrition_score_grade) values.push(`Nutri-Score: ${data.nutrition_score_grade}`);
+      if (data.environment_score_grade) values.push(`Umweltscore: ${data.environment_score_grade}`);
+      if (data.nutrition_values.length) {
+        const nutrients = data.nutrition_values
+          .map((item) => `${item.name}: ${item.amount} ${item.unit}`)
+          .join(", ");
+        values.push(
+          `Nährwerte${data.nutrition_basis ? ` (${data.nutrition_basis})` : ""}: ${nutrients}`
+        );
+      }
+      if (data.providers_checked.length > 1) {
+        values.push(`Geprüfte Quellen: ${data.providers_checked.join(", ")}`);
+      }
+      document.getElementById("catalog-disclaimer").textContent =
+        `${data.license_notice} Katalogangaben sind keine Bewertungsbelege.`;
+      const link = document.getElementById("catalog-source");
+      link.hidden = !data.found || !data.source_url;
+      if (data.source_url) link.href = data.source_url;
+      if (data.local_record) {
+        values.push("Lokaler Eintrag; manuell eingegeben und nicht extern verifiziert");
+      } else if (data.cached_at) {
+        const cachedAt = new Date(data.cached_at).toLocaleString("de-DE");
+        values.push(
+          `${data.cache_hit ? "Aus lokalem Cache" : "Katalogabfrage"} · Datenstand ${cachedAt}`
+        );
+      }
+      details.textContent = values.length
+        ? values.join(" · ")
+        : "Du kannst die Produktdaten unten manuell ergänzen.";
+      if (data.found && data.product_name) {
+        document.getElementById("product-name").value = data.product_name;
+      }
+      if (data.found && data.brand) {
+        document.getElementById("brand").value = data.brand;
+      }
+      document.getElementById("refresh-button").hidden = false;
+      showProductEditor();
+      syncWorkflow();
+    }
+
+    async function lookupProduct(forceRefresh = false) {
+      const barcode = document.getElementById("barcode").value.trim();
+      const category = document.getElementById("category").value;
+      if (!/^(?:\d{8}|\d{12,14})$/.test(barcode)) {
+        showLookupStatus("Bitte eine gültige GTIN mit 8, 12, 13 oder 14 Ziffern eingeben.", true);
+        return;
+      }
+      const button = document.getElementById("lookup-button");
+      const refreshButton = document.getElementById("refresh-button");
+      clearResearchResults();
+      button.disabled = true;
+      refreshButton.disabled = true;
+      showLookupStatus("Öffentliche Produktdatenbank wird abgefragt …");
+      try {
+        const response = await fetch(
+          `/api/products/lookup/${encodeURIComponent(barcode)}?category=${encodeURIComponent(category)}&refresh=${forceRefresh}`
+        );
+        const data = await readApiResponse(response, "Produktsuche");
+        if (!response.ok) {
+          throw new Error(data.detail || `Die Suche ist fehlgeschlagen (HTTP ${response.status}).`);
+        }
+        showCatalogResult(data);
+        document.getElementById("product-id").value = barcode;
+        showLookupStatus(
+          data.found
+            ? data.local_record
+              ? "Lokale Produktangaben gefunden. Bitte vor der Bewertung prüfen."
+              : data.cache_hit
+                ? "Gespeicherte Katalogangaben gefunden. Bitte vor der Bewertung prüfen."
+                : "Eintrag gefunden. Bitte Angaben prüfen und Bewertung eigenständig belegen."
+            : "Kein Eintrag in diesem Katalog. Ergänze Produktname und Marke bitte manuell; die Bewertung wird nicht automatisch ergänzt."
+        );
+        if (!data.found) showProductEditor();
+      } catch (error) {
+        showLookupStatus(error.message || "Die Produktdatenbank ist nicht erreichbar.", true);
+      } finally {
+        button.disabled = false;
+        refreshButton.disabled = false;
+      }
+    }
+
+    function clearResearchResults() {
+      const results = document.getElementById("research-results");
+      results.replaceChildren();
+      results.hidden = true;
+      document.getElementById("research-refresh-button").hidden = true;
+      document.getElementById("research-status").textContent = "";
+    }
+
+    function renderResearchReport(report, sources) {
+      const results = document.getElementById("research-results");
+      results.replaceChildren();
+      const sourceById = new Map(sources.map((source) => [source.source_id, source]));
+      const domainNames = {
+        ingredients: "Inhaltsstoffe und Materialien",
+        health: "Gesundheit",
+        seals: "Siegel und Zertifizierungen",
+        sustainability_esg: "Unternehmen und ESG",
+        origin_regionality: "Herkunft und Regionalität",
+        performance_lifecycle: "Leistung und Lebenszyklus",
+      };
+      const statusNames = {
+        complete: "Recherche abgeschlossen",
+        no_data: "Keine passenden Daten",
+        needs_review: "Treffer bitte prüfen",
+        not_configured: "Recherchequelle noch nicht angebunden",
+        not_applicable: "Für diesen Produktbereich nicht anwendbar",
+        failed: "Quelle vorübergehend nicht erreichbar",
+      };
+      const scoreNote = document.createElement("p");
+      scoreNote.className = "status-note";
+      scoreNote.textContent = report.score_note;
+      results.append(scoreNote);
+
+      for (const agent of report.agents) {
+        const card = document.createElement("section");
+        card.className = "agent-result";
+        const heading = document.createElement("h3");
+        heading.textContent = domainNames[agent.domain] || agent.domain;
+        const badge = document.createElement("span");
+        badge.className = `agent-status ${agent.status}`;
+        badge.textContent = statusNames[agent.status] || agent.status;
+        heading.append(badge);
+        card.append(heading);
+
+        for (const reason of agent.review_reasons) {
+          const paragraph = document.createElement("p");
+          paragraph.textContent = reason;
+          card.append(paragraph);
+        }
+        if (agent.analysis_summary) {
+          const analysis = document.createElement("p");
+          analysis.textContent =
+            `KI-gestützte Recherche (${agent.analysis_provider || "unbekannt"}, ungeprüft): ${
+              agent.analysis_summary
+            }`;
+          card.append(analysis);
+        }
+        if (agent.sources_considered.length) {
+          const paragraph = document.createElement("p");
+          paragraph.className = "agent-source";
+          paragraph.textContent = `Abgefragt: ${agent.sources_considered.join(", ")}`;
+          card.append(paragraph);
+        }
+        for (const sourceId of agent.planned_sources) {
+          const source = sourceById.get(sourceId);
+          const paragraph = document.createElement("p");
+          paragraph.className = "agent-source";
+          paragraph.textContent = source
+            ? `Vorgesehene Quelle: ${source.name} · ${
+              {
+                connected: "angebunden",
+                credentials_configured: "API-Key gesetzt, Verbindung ungeprüft",
+                optional_credentials: "API-Schlüssel empfohlen (Keyless limitiert)",
+                portal_only: "Portal, noch kein Rechercheadapter",
+                search_provider_required: "Websuchanbieter erforderlich",
+              }[source.status] || source.status
+            }`
+            : `Vorgesehene Quelle: ${sourceId}`;
+          if (source && source.url) {
+            const link = document.createElement("a");
+            link.href = source.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = " Öffnen ↗";
+            paragraph.append(link);
+          }
+          card.append(paragraph);
+        }
+
+        for (const finding of agent.findings) {
+          const findingBox = document.createElement("div");
+          findingBox.className = "research-finding";
+          const claim = document.createElement("strong");
+          claim.textContent = finding.claim;
+          const explanation = document.createElement("p");
+          explanation.textContent = finding.explanation;
+          findingBox.append(claim, explanation);
+          for (const evidence of finding.evidence) {
+            const citation = document.createElement("p");
+            citation.className = "agent-source";
+            citation.textContent =
+              `${evidence.source.publisher} · ${evidence.source_locator} · ${evidence.source_excerpt} `;
+            const link = document.createElement("a");
+            link.href = evidence.source.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "Quelle öffnen ↗";
+            citation.append(link);
+            findingBox.append(citation);
+          }
+          for (const caveat of finding.caveats) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = `Einschränkung: ${caveat}`;
+            findingBox.append(paragraph);
+          }
+          card.append(findingBox);
+        }
+        results.append(card);
+      }
+      results.hidden = false;
+    }
+
+    async function runResearch(forceRefresh = false) {
+      const name = document.getElementById("product-name").value.trim();
+      if (!name) {
+        document.getElementById("research-status").textContent =
+          "Bitte zuerst einen Produktnamen eingeben.";
+        return;
+      }
+      const button = document.getElementById("research-button");
+      button.disabled = true;
+      clearResearchResults();
+      document.getElementById("research-status").textContent =
+        "Die Fach-Agenten fragen ihre verfügbaren Quellen ab …";
+      const productId = document.getElementById("product-id").value
+        || `manual-${slugify(name) || "produkt"}`;
+      const product = {
+        product_id: productId,
+        name,
+        category: document.getElementById("category").value,
+        comparison_group: slugify(name) || "produkt",
+        brand: document.getElementById("brand").value.trim() || null,
+      };
+      try {
+        const [researchResponse, sourcesResponse] = await Promise.all([
+          fetch(`/api/research?refresh=${forceRefresh}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ product }),
+          }),
+          fetch("/api/research/sources"),
+        ]);
+        const [researchData, sourcesData] = await Promise.all([
+          readApiResponse(researchResponse, "Quellenrecherche"),
+          readApiResponse(sourcesResponse, "Quellenliste"),
+        ]);
+        if (!researchResponse.ok) {
+          throw new Error(researchData.detail || "Die Recherche ist fehlgeschlagen.");
+        }
+        if (!sourcesResponse.ok) {
+          throw new Error(sourcesData.detail || "Der Quellenstatus ist nicht verfügbar.");
+        }
+        renderResearchReport(researchData, sourcesData);
+        document.getElementById("research-refresh-button").hidden = false;
+        const status = document.getElementById("research-status");
+        const failedCount = researchData.agents.filter(
+          (agent) => agent.status === "failed"
+        ).length;
+        const researchLabel = failedCount === researchData.agents.length
+          ? "Recherche fehlgeschlagen"
+          : failedCount
+            ? "Recherche teilweise fehlgeschlagen"
+            : researchData.cache_hit
+              ? "Aus lokalem Cache"
+              : "Recherche abgeschlossen";
+        status.classList.toggle("error", failedCount > 0);
+        status.textContent =
+          `${researchLabel} · ${
+            new Date(researchData.cached_at || researchData.generated_at).toLocaleString("de-DE")
+          }`;
+      } catch (error) {
+        document.getElementById("research-status").textContent =
+          error.message || "Die Recherche ist fehlgeschlagen.";
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.getElementById("lookup-button").addEventListener("click", () => lookupProduct());
+    document.getElementById("refresh-button").addEventListener("click", () => lookupProduct(true));
+    document.getElementById("research-button").addEventListener("click", () => runResearch());
+    document.getElementById("research-refresh-button").addEventListener(
+      "click",
+      () => runResearch(true)
+    );
+    for (const fieldId of ["product-name", "brand"]) {
+      document.getElementById(fieldId).addEventListener("input", clearResearchResults);
+    }
+
+    document.getElementById("barcode").addEventListener("input", (event) => {
+      clearResearchResults();
+      const barcode = event.target.value.trim();
+      if (/^(?:\d{8}|\d{12,14})$/.test(barcode)) {
+        document.getElementById("product-id").value = barcode;
+      } else {
+        syncWorkflow();
+      }
+    });
+
+    document.getElementById("manual-button").addEventListener("click", () => {
+      clearResearchResults();
+      const barcode = document.getElementById("barcode").value.trim();
+      document.getElementById("product-id").value =
+        /^(?:\d{8}|\d{12,14})$/.test(barcode) ? barcode : "";
+      showProductEditor();
+      document.getElementById("product-name").focus();
+    });
+
+    document.getElementById("product-name").addEventListener("input", syncWorkflow);
+    form.addEventListener("input", clearResultIfStale);
+    form.addEventListener("change", clearResultIfStale);
+
+    function makeSource(card) {
+      const value = (name) => card.querySelector(`[data-field="${name}"]`).value.trim();
+      const accessed = value("accessed");
+      if (!accessed) throw new Error("Bei jedem Beleg muss ein Abrufdatum angegeben sein.");
+      const source = {
+        title: value("title"),
+        publisher: value("publisher"),
+        url: value("url"),
+        source_type: card.querySelector('[data-field="source-type"]').value,
+        accessed_at: new Date(accessed).toISOString(),
+      };
+      const published = value("published");
+      if (published) source.published_at = published;
+      return {
+        statement: value("statement"),
+        source_excerpt: value("excerpt"),
+        source_locator: value("locator"),
+        source,
+      };
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const result = document.getElementById("result-content");
+      result.replaceChildren();
+      result.dataset.hasResult = "false";
+      const submit = document.getElementById("submit-button");
+      submit.disabled = true;
+      try {
+        const rubricVersion = document.getElementById("rubric-version").value.trim();
+        const assessments = [];
+        for (const card of pillarList.querySelectorAll(".pillar-card")) {
+          const pillar = card.dataset.pillar;
+          const status = card.querySelector('[data-field="status"]').value;
+          const assessment = { pillar, status };
+          if (status !== "unknown") {
+            if (!rubricVersion) {
+              throw new Error("Bitte eine Rubrik-Version für bewertete Säulen eintragen.");
+            }
+            const score = card.querySelector('[data-field="score"]').value;
+            if (score === "") throw new Error("Bitte für jede bewertete Säule einen Score eintragen.");
+            assessment.score = Number(score);
+            assessment.rubric_version = rubricVersion;
+            const needsReview = card.querySelector('[data-field="needs-review"]').checked;
+            assessment.needs_human_review = needsReview;
+            assessment.review_reasons = needsReview
+              ? [card.querySelector('[data-field="review-reason"]').value.trim()]
+              : [];
+            if (status === "documented") {
+              assessment.scoring_rationale = card.querySelector('[data-field="rationale"]').value.trim();
+              assessment.evidence = [makeSource(card)];
+            } else {
+              assessment.estimation_basis = card.querySelector('[data-field="basis"]').value.trim();
+            }
+          }
+          assessments.push(assessment);
+        }
+
+        const payload = {
+          product: {
+            product_id: document.getElementById("product-id").value.trim(),
+            name: document.getElementById("product-name").value.trim(),
+            brand: document.getElementById("brand").value.trim() || null,
+            category: document.getElementById("category").value,
+            comparison_group: slugify(document.getElementById("product-name").value) || "produkt",
+          },
+          assessments,
+        };
+        const response = await fetch("/scores", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const report = await response.json();
+        if (!response.ok) {
+          const detail = Array.isArray(report.detail)
+            ? report.detail.map((item) => `${item.loc.join(".")}: ${item.msg}`).join("\n")
+            : report.detail || "Die Bewertung konnte nicht erstellt werden.";
+          throw new Error(detail);
+        }
+        renderReport(report);
+      } catch (error) {
+        const box = document.createElement("div");
+        box.className = "error-box";
+        box.textContent = error.message || "Unbekannter Fehler.";
+        result.append(box);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    function renderReport(report) {
+      const result = document.getElementById("result-content");
+      result.replaceChildren();
+      const overview = document.createElement("div");
+      overview.className = "score-overview";
+      const number = document.createElement("div");
+      number.className = "score-number";
+      number.textContent = report.overall_score === null
+        ? "—"
+        : Number(report.overall_score).toFixed(2);
+      const summary = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = report.overall_score === null ? "Gesamtbewertung offen" : "Gesamtbewertung";
+      const coverage = document.createElement("p");
+      coverage.textContent = `${report.covered_pillars}/4 Säulen bewertet · Abdeckung ${report.coverage_percent}%`;
+      summary.append(title, coverage);
+      if (report.overall_status === "estimated") {
+        const provisional = document.createElement("span");
+        provisional.className = "status-badge estimated";
+        provisional.textContent = "Vorläufig – Schätzungen enthalten";
+        summary.append(provisional);
+      }
+      overview.append(number, summary);
+      result.append(overview);
+
+      if (report.needs_human_review) {
+        const warning = document.createElement("div");
+        warning.className = "warning";
+        const heading = document.createElement("strong");
+        heading.textContent = "Menschliche Prüfung erforderlich";
+        const reasons = document.createElement("ul");
+        for (const reason of report.review_reasons) {
+          const item = document.createElement("li");
+          item.textContent = reason;
+          reasons.append(item);
+        }
+        warning.append(heading, reasons);
+        result.append(warning);
+      }
+
+      for (const [pillar, label, , weight] of pillars) {
+        const item = report.pillar_scores[pillar];
+        const row = document.createElement("div");
+        row.className = "pillar-result";
+        const header = document.createElement("div");
+        header.className = "result-row";
+        const name = document.createElement("strong");
+        name.textContent = label;
+        const weightLabel = document.createElement("span");
+        weightLabel.className = "weight";
+        weightLabel.textContent = weight;
+        const score = document.createElement("span");
+        score.textContent = item.score === null
+          ? "Nicht genügend Daten"
+          : `${Number(item.score).toFixed(2)} / 100`;
+        header.append(name, weightLabel, score);
+        row.append(header);
+        if (item.status === "estimated" || item.status === "documented") {
+          const badge = document.createElement("span");
+          badge.className = `status-badge ${item.status}`;
+          badge.textContent = item.status === "estimated" ? "Vorläufig geschätzt" : "Mit Quelle belegt";
+          row.append(badge);
+        }
+        if (item.scoring_rationale) {
+          const rationale = document.createElement("div");
+          rationale.className = "result-reason";
+          rationale.textContent = item.scoring_rationale;
+          row.append(rationale);
+        }
+        result.append(row);
+      }
+      const link = document.createElement("a");
+      link.className = "result-link";
+      link.href = "/review-queue";
+      link.textContent = "Review-Queue als JSON ansehen ↗";
+      result.append(link);
+      result.dataset.hasResult = "true";
+      syncWorkflow();
+    }
+
+    document.getElementById("category").addEventListener("change", () => {
+      clearResearchResults();
+      document.getElementById("catalog-card").hidden = true;
+      document.getElementById("refresh-button").hidden = true;
+      showLookupStatus("");
+      document.getElementById("product-editor").hidden = true;
+      document.getElementById("product-name").value = "";
+      document.getElementById("brand").value = "";
+      document.getElementById("assessment-section").hidden = true;
+      document.getElementById("product-id").value = "";
+      document.getElementById("result-content").dataset.hasResult = "false";
+      document.getElementById("result-content").innerHTML =
+        '<div class="empty-state"><div class="empty-icon" aria-hidden="true">↗</div><strong>Noch kein Ergebnis</strong><p>Finde zuerst ein Produkt und prüfe dann die vier Bereiche.</p></div>';
+      syncWorkflow();
+    });
+  </script>
+</body>
+</html>
