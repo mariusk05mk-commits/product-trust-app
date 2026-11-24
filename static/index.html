@@ -723,6 +723,29 @@
           "Hinweise von ähnlichen Produkten",
           summary.hinweise_aehnliche_produkte
         );
+        if (summary.validierungsfehler?.length) {
+          const validationDetails = document.createElement("details");
+          const validationHeading = document.createElement("summary");
+          validationHeading.textContent = "Validierungsdetails";
+          validationDetails.append(validationHeading);
+          for (const issue of summary.validierungsfehler) {
+            const item = document.createElement("div");
+            item.className = "research-finding";
+            const metadata = document.createElement("p");
+            metadata.className = "agent-source";
+            metadata.textContent = `Versuch ${issue.versuch} · Regel: ${
+              issue.regel
+            } · Beleg-IDs: ${issue.beleg_ids.join(", ") || "keine"}`;
+            item.append(metadata);
+            if (issue.aussage) {
+              const statement = document.createElement("p");
+              statement.textContent = `Verworfene Aussage: ${issue.aussage}`;
+              item.append(statement);
+            }
+            validationDetails.append(item);
+          }
+          summaryCard.append(validationDetails);
+        }
         results.append(summaryCard);
       }
 

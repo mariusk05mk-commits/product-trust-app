@@ -172,7 +172,7 @@ def _deterministic_decision(
             abweichungen=[],
         )
 
-    same_brand = _brand_matches(product.brand, title)
+    same_brand = _brand_matches(product.brand, source_text)
     same_name = _name_matches(product.name, title, product.brand)
     product_terms, hit_terms = _attributes(product, title, text)
     differences = sorted(product_terms ^ hit_terms)

@@ -388,6 +388,25 @@ class RelevanceClassificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1,5 %", finding.abweichungen)
         self.assertIn("3,5 %", finding.abweichungen)
 
+    async def test_fddb_brand_in_excerpt_classifies_milbona_milk_as_b(self) -> None:
+        finding = await classify_finding(
+            Product(
+                product_id="4335619001039",
+                name="Fettarme Milch",
+                category=ProductCategory.FOOD,
+                comparison_group="milk",
+                brand="Milbona",
+            ),
+            _web_finding(
+                "Kalorien für Haltbare fettarme Milch, 1,5% "
+                "(Milch, Milcherzeugnisse) - Fddb",
+                "Milbona Fettarme Milch, 1,5 %; Nährwerte pro 100 ml.",
+            ),
+        )
+
+        self.assertEqual(finding.stufe, RelevanceTier.NAME_AND_BRAND)
+        self.assertIn("Marke", finding.begruendung)
+
     async def test_other_gtin_is_kept_and_labelled_as_similar_product(self) -> None:
         finding = await classify_finding(
             Product(

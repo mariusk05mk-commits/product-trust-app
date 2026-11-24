@@ -20,6 +20,7 @@ from schemas.research import (
     ResearchFinding,
     ResearchStatus,
     RelevanceTier,
+    SummaryStatus,
 )
 
 
@@ -105,7 +106,7 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "bereich": "health",
                     "text": "This product has nutrition information.",
-                    "treffer_ids": ["hit-a"],
+                    "beleg_ids": ["hit-a"],
                 }
             ]
         )
@@ -114,7 +115,7 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "bereich": "health",
                     "text": "Dieses Produkt enthält Nährwertangaben.",
-                    "treffer_ids": ["hit-a"],
+                    "beleg_ids": ["hit-a"],
                 }
             ]
         )
@@ -134,6 +135,18 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
             result.zusammenfassung.aussagen[0].treffer_ids,
             ["hit-a"],
         )
+        self.assertEqual(
+            result.zusammenfassung.validierungsfehler[0].regel,
+            "sprache_nicht_deutsch",
+        )
+        self.assertEqual(
+            result.zusammenfassung.validierungsfehler[0].beleg_ids,
+            ["hit-a"],
+        )
+        self.assertEqual(
+            result.zusammenfassung.status,
+            SummaryStatus.COMPLETE,
+        )
 
     async def test_processing_step_is_not_returned_as_an_ingredient(self) -> None:
         finding = _finding(
@@ -148,7 +161,7 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "bereich": "ingredients",
                     "text": "Pasteurisiert 22,7 % ist eine Zutat.",
-                    "treffer_ids": ["hit-ingredients"],
+                    "beleg_ids": ["hit-ingredients"],
                 }
             ]
         )
@@ -179,7 +192,7 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "bereich": "ingredients",
                     "text": "Milch, Wasser, Salz.",
-                    "treffer_ids": ["hit-clean-ingredients"],
+                    "beleg_ids": ["hit-clean-ingredients"],
                 }
             ]
         )
@@ -230,7 +243,7 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "bereich": "origin_regionality",
                     "text": "Der Hersteller der Milch ist Müller.",
-                    "treffer_ids": ["hit-buttermilk"],
+                    "beleg_ids": ["hit-buttermilk"],
                 }
             ]
         )
@@ -244,9 +257,112 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.zusammenfassung.aussagen, [])
         self.assertEqual(
             result.zusammenfassung.meldung,
-            "KI-Zusammenfassung konnte nicht validiert werden.",
+            "Nicht genügend belegte Angaben",
+        )
+        self.assertEqual(
+            result.zusammenfassung.validierungsfehler[-1].regel,
+            "kein_direktbeleg_hersteller_haendler_herkunft",
         )
         self.assertEqual(len(result.agents[0].findings), 1)
+
+    async def test_fddb_summary_keeps_valid_statement_and_reports_bad_claims(self) -> None:
+        product = Product(
+            product_id="4335619001039",
+            name="Fettarme Milch",
+            category=ProductCategory.FOOD,
+            comparison_group="milk",
+            brand="Milbona",
+        )
+        hit_id = "hit-0a1b2c3d4e5f"
+        finding = _finding(
+            hit_id,
+            RelevanceTier.NAME_AND_BRAND,
+            domain=ResearchDomain.INGREDIENTS,
+            excerpt="Milbona Fettarme Milch, 1,5 %; Energie 46 kcal je 100 ml.",
+            title=(
+                "Kalorien für Haltbare fettarme Milch, 1,5% "
+                "(Milch, Milcherzeugnisse) - Fddb"
+            ),
+        )
+        response = _payload(
+            statements=[
+                {
+                    "bereich": "ingredients",
+                    "text": "Der Treffer nennt 46 kcal je 100 ml.",
+                    "beleg_ids": [hit_id],
+                },
+                {
+                    "bereich": "ingredients",
+                    "text": "Der Hersteller der Milch ist Milbona.",
+                    "beleg_ids": [hit_id],
+                },
+            ]
+        )
+        with patch(
+            "agents.summarizer.llm_client.generate_json",
+            new_callable=AsyncMock,
+            side_effect=[response, response],
+        ) as generate_json:
+            with self.assertLogs("agents.summarizer", level="WARNING") as logs:
+                result = await summarize_research(product, _report(finding))
+
+        summary = result.zusammenfassung
+        request = generate_json.await_args.kwargs
+        self.assertIn(
+            "beleg_ids",
+            request["response_schema"]["properties"]["aussagen"]["items"]["properties"],
+        )
+        self.assertIn(hit_id, request["prompt"])
+        self.assertEqual(summary.status, SummaryStatus.PARTIAL)
+        self.assertEqual(
+            [statement.text for statement in summary.aussagen],
+            ["Der Treffer nennt 46 kcal je 100 ml."],
+        )
+        self.assertEqual(len(summary.validierungsfehler), 2)
+        self.assertEqual(
+            [issue.versuch for issue in summary.validierungsfehler],
+            [1, 2],
+        )
+        self.assertTrue(
+            all(
+                issue.regel == "kein_direktbeleg_hersteller_haendler_herkunft"
+                and issue.beleg_ids == [hit_id]
+                and issue.aussage == "Der Hersteller der Milch ist Milbona."
+                for issue in summary.validierungsfehler
+            )
+        )
+        self.assertIn("rule=kein_direktbeleg_hersteller_haendler_herkunft", logs.output[0])
+        self.assertIn(hit_id, logs.output[0])
+        self.assertNotIn("Milbona.", logs.output[0])
+
+    async def test_unexpected_beleg_id_format_is_rejected(self) -> None:
+        hit_id = "hit-0a1b2c3d4e5f"
+        finding = _finding(hit_id, RelevanceTier.EXACT_PRODUCT)
+        malformed = _payload(
+            statements=[
+                {
+                    "bereich": "health",
+                    "text": "Der Treffer nennt Nährwertangaben.",
+                    "beleg_ids": ["source-123"],
+                }
+            ]
+        )
+        with patch(
+            "agents.summarizer.llm_client.generate_json",
+            new_callable=AsyncMock,
+            side_effect=[malformed, malformed],
+        ):
+            result = await summarize_research(_product(), _report(finding))
+
+        self.assertEqual(result.zusammenfassung.aussagen, [])
+        self.assertEqual(
+            [issue.regel for issue in result.zusammenfassung.validierungsfehler],
+            ["beleg_id_format_ungueltig", "beleg_id_format_ungueltig"],
+        )
+        self.assertEqual(
+            result.zusammenfassung.validierungsfehler[0].beleg_ids,
+            ["source-123"],
+        )
 
     async def test_c_hits_are_separate_and_d_hits_are_not_sent_to_the_model(self) -> None:
         a = _finding("hit-a", RelevanceTier.NAME_AND_BRAND)
@@ -261,14 +377,14 @@ class SummaryValidationTests(unittest.IsolatedAsyncioTestCase):
                     {
                         "bereich": "health",
                         "text": "Die Quelle nennt Nährwertangaben.",
-                        "treffer_ids": ["hit-a"],
+                        "beleg_ids": ["hit-a"],
                     }
                 ],
                 similar=[
                     {
                         "bereich": "health",
                         "text": "Der Treffer betrifft ein ähnliches Produkt.",
-                        "treffer_ids": ["hit-c"],
+                        "beleg_ids": ["hit-c"],
                     }
                 ],
             )

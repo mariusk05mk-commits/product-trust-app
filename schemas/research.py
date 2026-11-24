@@ -55,12 +55,28 @@ class SummaryStatement(BaseModel):
     treffer_ids: List[str] = Field(min_length=1)
 
 
+class SummaryStatus(str, Enum):
+    COMPLETE = "belegt"
+    PARTIAL = "teilweise_belegt"
+    NOT_ENOUGH_DATA = "nicht_genuegend_daten"
+    UNAVAILABLE = "voruebergehend_nicht_verfuegbar"
+
+
+class SummaryValidationIssue(BaseModel):
+    versuch: int = Field(ge=1)
+    aussage: Optional[str] = None
+    regel: str = Field(min_length=1)
+    beleg_ids: List[str] = Field(default_factory=list)
+
+
 class ResearchSummary(BaseModel):
     prompt_version: str
+    status: Optional[SummaryStatus] = None
     aussagen: List[SummaryStatement] = Field(default_factory=list)
     zutaten: List[SummaryStatement] = Field(default_factory=list)
     zutatenliste_hinweis: Optional[SummaryStatement] = None
     hinweise_aehnliche_produkte: List[SummaryStatement] = Field(default_factory=list)
+    validierungsfehler: List[SummaryValidationIssue] = Field(default_factory=list)
     meldung: Optional[str] = None
     warnung: Optional[str] = None
 
