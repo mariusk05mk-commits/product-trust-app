@@ -13,6 +13,7 @@ from agents.ingredients import IngredientsResearchAgent
 from agents.origin import OriginResearchAgent
 from agents.performance import PerformanceResearchAgent
 from agents.seals import SealsResearchAgent
+from agents.summarizer import summarize_research
 from data.sources.web_search import TavilySearchProvider, WebSearchProvider
 from schemas.product import Product
 from schemas.research import AgentResearchResult, ProductResearchReport
@@ -57,7 +58,7 @@ async def run_product_research(
     results: List[AgentResearchResult] = await asyncio.gather(
         *(agent.research(product) for agent in agents)
     )
-    return ProductResearchReport(
+    report = ProductResearchReport(
         product_id=product.product_id,
         product_name=product.name,
         generated_at=datetime.now(timezone.utc),
@@ -65,3 +66,4 @@ async def run_product_research(
         score_generated=False,
         score_note=SCORE_NOTE,
     )
+    return await summarize_research(product, report)

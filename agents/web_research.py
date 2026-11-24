@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from urllib.parse import urlsplit
 
+from agents.relevance import RelevanceError, classify_findings
 from data.sources.web_search import (
     WebSearchError,
     WebSearchProvider,
@@ -62,8 +63,6 @@ class TavilyResearchAgent:
                 agent_id=self.agent_id,
                 domain=self.domain,
                 status=ResearchStatus.NO_DATA,
-                analysis_summary=response.answer,
-                analysis_provider="Tavily Search" if response.answer else None,
                 sources_considered=["Tavily Web Search"],
                 planned_sources=self.planned_sources,
             )
@@ -72,6 +71,17 @@ class TavilyResearchAgent:
             _source_finding(self.domain, query, result)
             for result in results
         ]
+        try:
+            findings = await classify_findings(product, findings)
+        except RelevanceError as exc:
+            return AgentResearchResult(
+                agent_id=self.agent_id,
+                domain=self.domain,
+                status=ResearchStatus.FAILED,
+                planned_sources=self.planned_sources,
+                sources_considered=["Tavily Web Search"],
+                review_reasons=[str(exc)],
+            )
         publishers = sorted(
             {
                 urlsplit(str(result.url)).hostname or "unknown publisher"
@@ -83,8 +93,6 @@ class TavilyResearchAgent:
             domain=self.domain,
             status=ResearchStatus.NEEDS_REVIEW,
             findings=findings,
-            analysis_summary=response.answer,
-            analysis_provider="Tavily Search" if response.answer else None,
             sources_considered=publishers,
             planned_sources=self.planned_sources,
             review_reasons=[

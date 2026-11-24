@@ -39,6 +39,7 @@ from schemas.research import (
 )
 from schemas.scoring import ScoreReport
 from agents.orchestrator import run_product_research
+from agents.summarizer import summarize_research
 from scoring.calculator import calculate_score
 from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
@@ -99,6 +100,11 @@ async def research_product(
     if not refresh:
         cached = get_cached_product_research(request.product)
         if cached is not None:
+            if cached.zusammenfassung is None:
+                summarized = await summarize_research(request.product, cached)
+                return cache_product_research(request.product, summarized).model_copy(
+                    update={"cache_hit": True}
+                )
             return cached
     report = await run_product_research(request.product)
     return cache_product_research(request.product, report)

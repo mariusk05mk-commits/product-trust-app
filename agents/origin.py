@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from agents.base import ResearchAgent
+from agents.relevance import RelevanceError, classify_findings
 from data.sources.eambrosia import (
     EAMBROSIA_API,
     EAmbrosiaLookupError,
@@ -43,7 +44,6 @@ class OriginResearchAgent:
         findings = []
         sources_considered: List[str] = []
         review_reasons: List[str] = []
-        analysis_summary = None
         planned_sources = [
             "tavily_web_search",
             "manufacturer_reports",
@@ -85,16 +85,16 @@ class OriginResearchAgent:
             sources_considered.append("Tavily Web Search")
             try:
                 search_response = await self.search_provider.search(query)
-                analysis_summary = search_response.answer
                 search_results = search_response.results
                 sources_considered.extend(
                     urlsplit(str(result.url)).hostname or "unknown publisher"
                     for result in search_results
                 )
-                findings.extend(
+                web_findings = [
                     _web_finding(product, query, result)
                     for result in search_results
-                )
+                ]
+                findings.extend(web_findings)
                 if search_results:
                     review_reasons.append(
                         "Websuchtreffer zu Herkunft und Hersteller sind Hinweise; "
@@ -118,13 +118,22 @@ class OriginResearchAgent:
         else:
             status = ResearchStatus.NOT_CONFIGURED
 
+        try:
+            findings = await classify_findings(product, findings)
+        except RelevanceError as exc:
+            return AgentResearchResult(
+                agent_id=self.agent_id,
+                domain=self.domain,
+                status=ResearchStatus.FAILED,
+                sources_considered=sorted(set(sources_considered)),
+                planned_sources=planned_sources,
+                review_reasons=review_reasons + [str(exc)],
+            )
         return AgentResearchResult(
             agent_id=self.agent_id,
             domain=self.domain,
             status=status,
             findings=findings,
-            analysis_summary=analysis_summary,
-            analysis_provider="Tavily Search" if analysis_summary else None,
             sources_considered=sorted(set(sources_considered)),
             planned_sources=planned_sources,
             review_reasons=review_reasons,

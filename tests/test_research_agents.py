@@ -1,7 +1,9 @@
 """Tests for source-backed research agents and their API surface."""
 
+import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from agents.orchestrator import run_product_research
 from agents.origin import OriginResearchAgent
+from agents.relevance import classify_finding, classify_findings
 from data.sources.eambrosia import (
     EAMBROSIA_API,
     EAmbrosiaLookupError,
@@ -29,6 +32,8 @@ from schemas.research import (
     AgentResearchResult,
     ProductResearchReport,
     ResearchDomain,
+    RelevanceTier,
+    ResearchSummary,
     ResearchStatus,
 )
 
@@ -271,6 +276,27 @@ class ResearchOrchestrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result.cached_at)
         self.assertIsNone(cached)
 
+    def test_summary_warnings_are_not_cached(self) -> None:
+        product = _product()
+        report = _report().model_copy(
+            update={
+                "zusammenfassung": ResearchSummary(
+                    prompt_version="product-summary-1.0",
+                    meldung="KI-Zusammenfassung vorübergehend nicht verfügbar",
+                    warnung="Gemini ist vorübergehend nicht erreichbar.",
+                )
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ,
+            {"PRODUCT_TRUST_DATABASE": str(Path(directory) / "research.sqlite3")},
+        ):
+            result = cache_product_research(product, report)
+            cached = get_cached_product_research(product)
+
+        self.assertIsNone(result.cached_at)
+        self.assertIsNone(cached)
+
     def test_source_registry_explains_active_and_pending_connectors(self) -> None:
         with patch.dict(os.environ, {"TAVILY_API_KEY": ""}):
             response = TestClient(app).get("/api/research/sources")
@@ -294,6 +320,194 @@ class ResearchOrchestrationTests(unittest.IsolatedAsyncioTestCase):
             configured_sources["manufacturer_reports"]["status"],
             "credentials_configured",
         )
+
+
+class RelevanceClassificationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gemini_fallback_uses_structured_json_output(self) -> None:
+        product = Product(
+            product_id="current-product",
+            name="Milch 3,5 %",
+            category=ProductCategory.FOOD,
+            comparison_group="milk",
+        )
+        with patch(
+            "agents.relevance.llm_client.generate_json",
+            new_callable=AsyncMock,
+            return_value={
+                "stufe": "D",
+                "begruendung": "Keine eindeutige Produktzuordnung.",
+                "aehnlich": [],
+                "abweichungen": [],
+            },
+        ) as generate_json:
+            finding = await classify_finding(
+                product,
+                _web_finding("Milch im Sortiment", "Neue Angebote bei Milch."),
+            )
+
+        request = generate_json.await_args.kwargs
+        self.assertEqual(
+            request["response_schema"]["properties"]["stufe"]["enum"],
+            ["A", "B", "C", "D"],
+        )
+        self.assertEqual(finding.stufe, RelevanceTier.UNRELATED)
+
+    async def test_exact_gtin_is_classified_as_a(self) -> None:
+        finding = await classify_finding(
+            Product(
+                product_id="4001234567890",
+                name="H-Milch 3,5 %",
+                category=ProductCategory.FOOD,
+                comparison_group="milk",
+                brand="Müller",
+            ),
+            _web_finding(
+                "H-Milch 3,5 % Müller",
+                "Produkt GTIN 4001234567890",
+            ),
+        )
+
+        self.assertEqual(finding.stufe, RelevanceTier.EXACT_PRODUCT)
+
+    async def test_brand_and_name_match_allow_variant_deviations(self) -> None:
+        finding = await classify_finding(
+            Product(
+                product_id="current-product",
+                name="Haltbare Vollmilch 1,5 %",
+                category=ProductCategory.FOOD,
+                comparison_group="milk",
+                brand="Müller",
+            ),
+            _web_finding(
+                "Frische Vollmilch 3,5 % Müller",
+                "Frische Vollmilch, Fettgehalt 3,5 Prozent.",
+            ),
+        )
+
+        self.assertEqual(finding.stufe, RelevanceTier.NAME_AND_BRAND)
+        self.assertIn("1,5 %", finding.abweichungen)
+        self.assertIn("3,5 %", finding.abweichungen)
+
+    async def test_other_gtin_is_kept_and_labelled_as_similar_product(self) -> None:
+        finding = await classify_finding(
+            Product(
+                product_id="current-product",
+                name="H-Milch 3,5 %",
+                category=ProductCategory.FOOD,
+                comparison_group="milk",
+                brand="Müller",
+            ),
+            _web_finding(
+                "H-Milch 3,5 % Müller GTIN 4001234567890",
+                "GTIN 4001234567890",
+            ),
+        )
+
+        self.assertEqual(finding.stufe, RelevanceTier.SIMILAR_PRODUCT)
+        self.assertEqual(
+            finding.relevanz_label,
+            "Andere GTIN: 4001234567890",
+        )
+        self.assertTrue(finding.aehnlich)
+        self.assertIn("Andere GTIN: 4001234567890", finding.abweichungen)
+
+    async def test_different_product_gtin_is_classified_as_unrelated(self) -> None:
+        finding = await classify_finding(
+            Product(
+                product_id="current-product",
+                name="H-Milch 3,5 %",
+                category=ProductCategory.FOOD,
+                comparison_group="milk",
+                brand="Müller",
+            ),
+            _web_finding(
+                "Rückruf H-Milch 3,5 % Müller 2017 GTIN 4001234567890",
+                "Rückruf aus dem Jahr 2017. GTIN 4001234567890",
+            ),
+        )
+
+        self.assertEqual(finding.stufe, RelevanceTier.UNRELATED)
+        self.assertIn("alten Rückruf", finding.begruendung)
+        self.assertEqual(
+            len(
+                await classify_findings(
+                    Product(
+                        product_id="current-product",
+                        name="H-Milch 3,5 %",
+                        category=ProductCategory.FOOD,
+                        comparison_group="milk",
+                        brand="Müller",
+                    ),
+                    [finding],
+                )
+            ),
+            1,
+        )
+
+    def test_old_cache_entry_without_relevance_fields_is_readable(self) -> None:
+        product = _product("Feta")
+        report = ProductResearchReport(
+            product_id=product.product_id,
+            product_name=product.name,
+            generated_at=datetime.now(timezone.utc),
+            agents=[
+                AgentResearchResult(
+                    agent_id="ingredients",
+                    domain=ResearchDomain.INGREDIENTS,
+                    status=ResearchStatus.NEEDS_REVIEW,
+                    findings=[
+                        _web_finding("Feta ingredients", "Feta product information")
+                    ],
+                    review_reasons=["Treffer bitte prüfen."],
+                )
+            ],
+            score_note="No score.",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "research.sqlite3"
+            with patch.dict(
+                os.environ,
+                {"PRODUCT_TRUST_DATABASE": str(database_path)},
+            ):
+                cache_product_research(product, report)
+                with sqlite3.connect(database_path) as connection:
+                    row = connection.execute(
+                        "SELECT cache_key, report_json FROM product_research_cache"
+                    ).fetchone()
+                    cached_json = json.loads(row[1])
+                    for field in (
+                        "stufe",
+                        "begruendung",
+                        "relevanz_label",
+                        "aehnlich",
+                        "abweichungen",
+                    ):
+                        cached_json["agents"][0]["findings"][0].pop(field, None)
+                    connection.execute(
+                        "UPDATE product_research_cache SET report_json = ? WHERE cache_key = ?",
+                        (json.dumps(cached_json), row[0]),
+                    )
+
+                cached = get_cached_product_research(product)
+
+        self.assertIsNotNone(cached)
+        finding = cached.agents[0].findings[0]
+        self.assertIsNone(finding.stufe)
+        self.assertEqual(finding.aehnlich, [])
+
+
+def _web_finding(title: str, excerpt: str):
+    from agents.web_research import _source_finding
+
+    return _source_finding(
+        ResearchDomain.INGREDIENTS,
+        "test query",
+        WebSearchResult(
+            title=title,
+            url="https://example.org/result",
+            content=excerpt,
+        ),
+    )
 
 
 if __name__ == "__main__":

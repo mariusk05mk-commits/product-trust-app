@@ -679,6 +679,53 @@
       scoreNote.textContent = report.score_note;
       results.append(scoreNote);
 
+      const summary = report.zusammenfassung;
+      if (summary) {
+        const summaryCard = document.createElement("section");
+        summaryCard.className = "agent-result";
+        const heading = document.createElement("h3");
+        heading.textContent = "KI-Zusammenfassung";
+        summaryCard.append(heading);
+        if (summary.meldung) {
+          const message = document.createElement("p");
+          message.textContent = summary.meldung;
+          summaryCard.append(message);
+        }
+        if (summary.warnung) {
+          const warning = document.createElement("p");
+          warning.className = "status-note";
+          warning.textContent = summary.warnung;
+          summaryCard.append(warning);
+        }
+        const appendStatements = (label, statements) => {
+          if (!statements.length) return;
+          const group = document.createElement("div");
+          group.className = "research-finding";
+          const title = document.createElement("strong");
+          title.textContent = label;
+          group.append(title);
+          for (const statement of statements) {
+            const text = document.createElement("p");
+            text.textContent = statement.text;
+            const citations = document.createElement("p");
+            citations.className = "agent-source";
+            citations.textContent = `Belege: ${statement.treffer_ids.join(", ")}`;
+            group.append(text, citations);
+          }
+          summaryCard.append(group);
+        };
+        appendStatements("Belegte Angaben", summary.aussagen);
+        appendStatements("Zutaten", summary.zutaten);
+        if (summary.zutatenliste_hinweis) {
+          appendStatements("Zutatenliste", [summary.zutatenliste_hinweis]);
+        }
+        appendStatements(
+          "Hinweise von ähnlichen Produkten",
+          summary.hinweise_aehnliche_produkte
+        );
+        results.append(summaryCard);
+      }
+
       for (const agent of report.agents) {
         const card = document.createElement("section");
         card.className = "agent-result";
@@ -694,14 +741,6 @@
           const paragraph = document.createElement("p");
           paragraph.textContent = reason;
           card.append(paragraph);
-        }
-        if (agent.analysis_summary) {
-          const analysis = document.createElement("p");
-          analysis.textContent =
-            `KI-gestützte Recherche (${agent.analysis_provider || "unbekannt"}, ungeprüft): ${
-              agent.analysis_summary
-            }`;
-          card.append(analysis);
         }
         if (agent.sources_considered.length) {
           const paragraph = document.createElement("p");
@@ -738,6 +777,15 @@
         for (const finding of agent.findings) {
           const findingBox = document.createElement("div");
           findingBox.className = "research-finding";
+          if (finding.stufe) {
+            const relevance = document.createElement("p");
+            relevance.className = "agent-source";
+            relevance.textContent =
+              `Treffer ${finding.treffer_id || ""} · Stufe ${finding.stufe}${
+                finding.begruendung ? ` · ${finding.begruendung}` : ""
+              }`;
+            findingBox.append(relevance);
+          }
           const claim = document.createElement("strong");
           claim.textContent = finding.claim;
           const explanation = document.createElement("p");

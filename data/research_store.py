@@ -74,7 +74,10 @@ def cache_product_research(
     now: Optional[datetime] = None,
 ) -> ProductResearchReport:
     """Cache completed source runs briefly; do not cache provider failures."""
-    if any(agent.status == ResearchStatus.FAILED for agent in report.agents):
+    if any(agent.status == ResearchStatus.FAILED for agent in report.agents) or (
+        report.zusammenfassung is not None
+        and report.zusammenfassung.warnung is not None
+    ):
         return report
 
     cached_at = now or datetime.now(timezone.utc)

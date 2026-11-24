@@ -27,6 +27,13 @@ class ResearchStatus(str, Enum):
     FAILED = "failed"
 
 
+class RelevanceTier(str, Enum):
+    EXACT_PRODUCT = "A"
+    NAME_AND_BRAND = "B"
+    SIMILAR_PRODUCT = "C"
+    UNRELATED = "D"
+
+
 class ResearchFinding(BaseModel):
     domain: ResearchDomain
     claim: str = Field(min_length=1)
@@ -34,6 +41,28 @@ class ResearchFinding(BaseModel):
     confidence: Optional[float] = Field(default=None, ge=0, le=1)
     evidence: List[Evidence] = Field(min_length=1)
     caveats: List[str] = Field(default_factory=list)
+    stufe: Optional[RelevanceTier] = None
+    begruendung: Optional[str] = None
+    relevanz_label: Optional[str] = None
+    aehnlich: List[str] = Field(default_factory=list)
+    abweichungen: List[str] = Field(default_factory=list)
+    treffer_id: Optional[str] = None
+
+
+class SummaryStatement(BaseModel):
+    bereich: ResearchDomain
+    text: str = Field(min_length=1)
+    treffer_ids: List[str] = Field(min_length=1)
+
+
+class ResearchSummary(BaseModel):
+    prompt_version: str
+    aussagen: List[SummaryStatement] = Field(default_factory=list)
+    zutaten: List[SummaryStatement] = Field(default_factory=list)
+    zutatenliste_hinweis: Optional[SummaryStatement] = None
+    hinweise_aehnliche_produkte: List[SummaryStatement] = Field(default_factory=list)
+    meldung: Optional[str] = None
+    warnung: Optional[str] = None
 
 
 class AgentResearchResult(BaseModel):
@@ -93,3 +122,4 @@ class ProductResearchReport(BaseModel):
     cache_hit: bool = False
     cached_at: Optional[datetime] = None
     cache_expires_at: Optional[datetime] = None
+    zusammenfassung: Optional[ResearchSummary] = None

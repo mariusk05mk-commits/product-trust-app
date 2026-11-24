@@ -158,7 +158,8 @@ class TavilyAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Synthetic brand", provider.query)
         self.assertIn("1234567890123", provider.query)
         self.assertEqual(result.status, ResearchStatus.NEEDS_REVIEW)
-        self.assertEqual(result.analysis_summary, "Synthetic cautious summary.")
+        self.assertIsNone(result.analysis_summary)
+        self.assertIsNone(result.analysis_provider)
         self.assertEqual(len(result.findings), 1)
         self.assertEqual(
             result.findings[0].evidence[0].source.source_type,

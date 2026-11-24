@@ -54,9 +54,22 @@ produktbezogene Quellen über Tavily. Ein eAmbrosia-Treffer ist nur ein
 Namenskandidat: Er beweist weder, dass das einzelne Produkt die Angabe führen
 darf, noch dass die Spezifikation eingehalten wird. Websuchtreffer werden als
 Prüfhinweise mit URL und Ausschnitt ausgegeben, nicht als verifizierte Tatsachen.
+Treffer werden vor ihrer Anzeige deterministisch nach GTIN, Marke und Produktname
+den Relevanzstufen A-D zugeordnet. Für mehrdeutige Treffer kann Gemini mit
+strukturierter Ausgabe verwendet werden; dafür muss lokal `GEMINI_API_KEY`
+gesetzt sein. Ohne Schlüssel werden nicht sicher zuordenbare Treffer konservativ
+als Stufe D markiert und bleiben in den Rechercheergebnissen abrufbar.
 Tavily erhält dafür Produktname, Marke und gegebenenfalls GTIN; es werden keine
-Nutzerdaten an die Suchanfragen angehängt. KI-Zusammenfassungen bleiben bis zur
-Prüfung der Originalquellen vorläufig. Tavily-Keyless-Suche ist rate-limitiert;
+Nutzerdaten an die Suchanfragen angehängt. Die Zusammenfassung wird mit
+versionierten Regeln aus A-/B-Treffern erzeugt; C erscheint separat und D wird
+nicht dafür verwendet. Aussagen werden mit Treffer-IDs belegt und vor der
+Anzeige auf Sprache, Relevanzstufe und Zutaten-/Produktbezug geprüft.
+Das Gemini-Modell ist per `GEMINI_MODEL` konfigurierbar (Standard
+`gemini-3.5-flash-lite`); nach wiederholten 429/503-Fehlern oder einem nicht
+verfügbaren Modell wird `GEMINI_FALLBACK_MODEL` (Standard `gemini-3.8-flash`)
+verwendet. API-Schlüssel werden ausschließlich aus `GEMINI_API_KEY` gelesen
+und nicht protokolliert. KI-Zusammenfassungen bleiben bis zur Prüfung der
+Originalquellen vorläufig. Tavily-Keyless-Suche ist rate-limitiert;
 für zuverlässigere Suchen sollte lokal `TAVILY_API_KEY` gesetzt werden. Bei
 HTTP 429 werden die betroffenen Agenten als fehlgeschlagen angezeigt, statt
 einen erfolgreichen Recherchelauf vorzutäuschen.
@@ -186,7 +199,9 @@ Für die Katalogsuche braucht der laufende Server eine Internetverbindung.
 
 ```bash
 python -m unittest discover -s tests -v
+python -m pytest
 ```
 
+Der optionale Gemini-Live-Smoke-Test wird ohne `GEMINI_API_KEY` übersprungen.
 Die synthetischen Testwerte dienen ausschliesslich der technischen Pruefung und
 sind keine Produktbewertungen.
