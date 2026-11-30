@@ -50,7 +50,7 @@ from agents.summarizer import summarize_research
 from scoring.calculator import calculate_score
 from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
-from scoring.alternatives import rank_alternatives, score_candidate
+from scoring.alternatives import rank_alternatives, score_candidates_safely
 from scoring.plausibility import check_plausibility
 from scoring.rubrics import RUBRIC_VERSION, RubricInput, assess_all_pillars
 from data.sources.alternatives import (
@@ -224,7 +224,7 @@ async def alternatives(request: AlternativesRequest) -> AlternativesResponse:
             candidates, used_tag, diagnostics = await find_candidates(
                 client, tags, request.product.name, request.barcode
             )
-            scored = [item for item in (score_candidate(c) for c in candidates) if item]
+            scored = score_candidates_safely(candidates)
             if scored:
                 prices = await fetch_prices(
                     client, [i.barcode for i in scored], request.currency.upper()

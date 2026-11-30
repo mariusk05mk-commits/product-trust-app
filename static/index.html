@@ -1123,7 +1123,12 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        const data = await response.json();
+        let data = null;
+        try {
+          data = await response.json();
+        } catch (parseError) {
+          throw new Error(`Serverfehler (HTTP ${response.status}). Die Details stehen im Terminal, in dem der Server läuft.`);
+        }
         if (!response.ok) {
           const detail = Array.isArray(data.detail)
             ? data.detail.map((item) => `${item.loc.join(".")}: ${item.msg}`).join("\n")

@@ -354,6 +354,27 @@ class AlternativesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(used)
         self.assertIn("HTTP 429", log[0])
 
+    def test_german_names_and_odd_catalog_values_do_not_crash(self) -> None:
+        from scoring.alternatives import score_candidates_safely
+
+        candidates = [
+            {"code": "1", "product_name": "SYNTHETIC Süße Äpfel & Birnen 🍎", "ingredients_text": "SYNTHETIC: Äpfel"},
+            {"code": "2", "product_name": "SYNTHETIC Zahl", "ecoscore_grade": 5, "ingredients_text": 7},
+            {"code": "3" * 150, "product_name": "SYNTHETIC Langer Code"},
+        ]
+
+        items = score_candidates_safely(candidates)
+
+        self.assertEqual(len(items), 3)
+        self.assertTrue(all(item.score is not None for item in items))
+
+    def test_one_broken_candidate_is_skipped_not_fatal(self) -> None:
+        from scoring.alternatives import score_candidates_safely
+
+        items = score_candidates_safely([{"product_name": "SYNTHETIC ohne Code"}, {"code": "1", "product_name": "SYNTHETIC ok"}])
+
+        self.assertEqual([item.barcode for item in items], ["1"])
+
     def test_non_food_returns_note_without_network(self) -> None:
         response = TestClient(app).post(
             "/api/alternatives",

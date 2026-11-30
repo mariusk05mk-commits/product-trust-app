@@ -189,5 +189,8 @@ async def fetch_prices(
         async with semaphore:
             return await fetch_latest_price(client, code, currency)
 
-    results = await asyncio.gather(*(one(code) for code in barcodes))
-    return dict(zip(barcodes, results))
+    results = await asyncio.gather(*(one(code) for code in barcodes), return_exceptions=True)
+    return {
+        code: (result if isinstance(result, PriceInfo) else None)
+        for code, result in zip(barcodes, results)
+    }
