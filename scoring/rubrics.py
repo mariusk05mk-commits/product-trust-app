@@ -6,9 +6,10 @@ finding. Results are always marked as estimates and queued for human review.
 
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from schemas.product import DataStatus, Pillar, PillarAssessment, ProductCategory
+from schemas.rubric import PillarQuality
 
 RUBRIC_VERSION = "food-rubric-v1"
 
@@ -189,3 +190,111 @@ def assess_product(
         assess_environment(data),
     ]
     return True, None, assessments
+
+
+PLACEHOLDER_SCORE = 50.0
+ESG_FAIRTRADE_BONUS = 10.0
+
+
+def assess_esg(data: RubricInput) -> PillarAssessment:
+    """ESG has no company data source yet: neutral placeholder, adjusted only by labels."""
+    score = PLACEHOLDER_SCORE
+    steps = [
+        f"Platzhalter {PLACEHOLDER_SCORE:g}: keine Unternehmensdaten angebunden "
+        "(neutral, weder gut noch schlecht)"
+    ]
+    if any(_is_fairtrade(label) for label in data.labels):
+        score += ESG_FAIRTRADE_BONUS
+        steps.append(f"Fairtrade-Kennzeichnung im Katalog: +{ESG_FAIRTRADE_BONUS:g}")
+    return PillarAssessment(
+        pillar=Pillar.ESG,
+        status=DataStatus.ESTIMATED,
+        score=score,
+        summary="Neutraler Platzhalter; es wurden keine Unternehmensdaten ausgewertet.",
+        estimation_basis=(
+            f"Regeln {RUBRIC_VERSION}: neutraler Platzhalter ohne Unternehmensquelle."
+        ),
+        rubric_version=RUBRIC_VERSION,
+        scoring_rationale="; ".join(steps),
+        needs_human_review=True,
+        review_reasons=["ESG ist ein Platzhalter ohne Unternehmensdaten"],
+    )
+
+
+def _placeholder_lca() -> PillarAssessment:
+    return PillarAssessment(
+        pillar=Pillar.PERFORMANCE_LCA,
+        status=DataStatus.ESTIMATED,
+        score=PLACEHOLDER_SCORE,
+        summary="Neutraler Platzhalter; keine Umweltdaten im Katalog.",
+        estimation_basis=(
+            f"Regeln {RUBRIC_VERSION}: kein Eco-Score vorhanden, neutraler Platzhalter."
+        ),
+        rubric_version=RUBRIC_VERSION,
+        scoring_rationale=(
+            f"Platzhalter {PLACEHOLDER_SCORE:g}: keine Umweltdaten im Katalog"
+        ),
+        needs_human_review=True,
+        review_reasons=["Leistung/LCA ist ein Platzhalter ohne Umweltdaten"],
+    )
+
+
+@dataclass
+class FullAssessment:
+    applicable: bool
+    note: Optional[str]
+    assessments: List[PillarAssessment]
+    quality: Dict[Pillar, PillarQuality]
+    placeholders: List[Pillar]
+
+
+def assess_all_pillars(category: ProductCategory, data: RubricInput) -> FullAssessment:
+    """Every pillar gets a value; thin data is shown through a quality level."""
+    applicable, note, assessments = assess_product(category, data)
+    if not applicable:
+        return FullAssessment(False, note, [], {}, [])
+
+    by_pillar = {item.pillar: item for item in assessments}
+    placeholders: List[Pillar] = []
+    quality: Dict[Pillar, PillarQuality] = {}
+
+    ingredients = by_pillar[Pillar.INGREDIENTS_MATERIALS]
+    if ingredients.status == DataStatus.UNKNOWN:
+        quality[Pillar.INGREDIENTS_MATERIALS] = PillarQuality(
+            level="gering", note="Keine Zutatenliste im Katalog; Säule bleibt offen."
+        )
+    else:
+        quality[Pillar.INGREDIENTS_MATERIALS] = PillarQuality(
+            level="mittel",
+            note="Zutatenliste aus Community-Katalog, regelbasiert bewertet.",
+        )
+    quality[Pillar.SEALS_CERTIFICATIONS] = PillarQuality(
+        level="mittel" if data.labels else "gering",
+        note=(
+            "Labels aus Community-Katalog, nicht gegen Register geprüft."
+            if data.labels
+            else "Katalog nennt keine Labels; kann unvollständig sein."
+        ),
+    )
+
+    assessments = list(assessments)
+    esg = assess_esg(data)
+    assessments.append(esg)
+    placeholders.append(Pillar.ESG)
+    quality[Pillar.ESG] = PillarQuality(
+        level="gering", note="Keine Unternehmensdaten angebunden; neutraler Platzhalter."
+    )
+
+    lca = by_pillar[Pillar.PERFORMANCE_LCA]
+    if lca.status == DataStatus.UNKNOWN:
+        assessments = [a for a in assessments if a.pillar != Pillar.PERFORMANCE_LCA]
+        assessments.append(_placeholder_lca())
+        placeholders.append(Pillar.PERFORMANCE_LCA)
+        quality[Pillar.PERFORMANCE_LCA] = PillarQuality(
+            level="gering", note="Kein Eco-Score im Katalog; neutraler Platzhalter."
+        )
+    else:
+        quality[Pillar.PERFORMANCE_LCA] = PillarQuality(
+            level="mittel", note="Eco-Score-Klasse aus Community-Katalog umgerechnet."
+        )
+    return FullAssessment(True, None, assessments, quality, placeholders)

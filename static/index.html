@@ -148,6 +148,11 @@
     .status-note { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
     .review-check { align-items: center; display: flex; gap: 9px; font-size: 13px; }
     .review-check input { accent-color: var(--green); min-height: 0; width: auto; }
+    .alt-table { border-collapse: collapse; font-size: 13px; width: 100%; }
+    .alt-table th, .alt-table td { border-bottom: 1px solid var(--line); padding: 7px 6px; text-align: left; vertical-align: top; }
+    .check-row { font-size: 13px; line-height: 1.45; margin: 4px 0; }
+    .check-row.warnung { color: #9a3412; font-weight: 600; }
+    .check-row.hinweis { color: var(--muted); }
     .form-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
     .result-panel { overflow: hidden; }
     .result-head { border-bottom: 1px solid var(--line); padding: 20px; }
@@ -284,7 +289,12 @@
           <div class="pillar-list" id="pillar-list"></div>
           <div class="form-actions">
             <button class="button" id="submit-button" type="submit">Gesamtbewertung ansehen</button>
+            <div class="field" style="min-width:150px;margin:0">
+              <label for="user-price">Dein Preis (€, optional)</label>
+              <input id="user-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="z. B. 2.49">
+            </div>
             <button class="button" id="auto-button" type="button">Automatisch bewerten (Rubrik v1)</button>
+            <button class="button" id="alt-button" type="button">Alternativen suchen</button>
           </div>
         </section>
       </form>
@@ -301,6 +311,7 @@
             <p>Finde zuerst ein Produkt und prüfe dann die vier Bereiche.</p>
           </div>
         </div>
+              <div class="result-content" id="alternatives-content" aria-live="polite"></div>
       </aside>
     </div>
     <p class="footnote">Produktdaten stammen gegebenenfalls aus gemeinschaftlich gepflegten Open-Facts-Katalogen und können fehlerhaft oder unvollständig sein. Ein Katalogtreffer ist weder eine verifizierte Produktidentität noch ein Bewertungsbeleg. Bild-Erkennung und automatische Siegel-/Unternehmensanalyse sind in dieser Demo nicht verfügbar.</p>
@@ -1035,6 +1046,99 @@
       }
     });
 
+    function renderAlternatives(data) {
+      const box = document.getElementById("alternatives-content");
+      box.replaceChildren();
+      const title = document.createElement("h3");
+      title.textContent = "Alternativen";
+      box.append(title);
+      for (const text of data.notes) {
+        const note = document.createElement("p");
+        note.className = "result-reason";
+        note.textContent = text;
+        box.append(note);
+      }
+      if (!data.items.length) return;
+      const table = document.createElement("table");
+      table.className = "alt-table";
+      const head = table.createTHead().insertRow();
+      for (const label of ["Produkt", "Wert", "Preis", "Hinweis"]) {
+        const th = document.createElement("th");
+        th.textContent = label;
+        head.append(th);
+      }
+      const body = table.createTBody();
+      for (const item of data.items) {
+        const row = body.insertRow();
+        const name = row.insertCell();
+        const link = document.createElement("a");
+        link.href = item.source_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = item.brand ? `${item.name} (${item.brand})` : item.name;
+        name.append(link);
+        row.insertCell().textContent = item.score === null ? "—" : `${Number(item.score).toFixed(1)}${item.score_status === "estimated" ? " (geschätzt)" : ""}`;
+        row.insertCell().textContent = item.price
+          ? `${item.price.amount.toFixed(2)} ${item.price.currency}${item.price.location ? ` · ${item.price.location}` : ""}`
+          : "Preis unbekannt";
+        const hints = [];
+        if (item.more_sustainable) hints.push("nachhaltiger (laut Rubrik)");
+        if (item.cheaper === true) hints.push("günstiger");
+        if (item.cheaper === false) hints.push("teurer");
+        row.insertCell().textContent = hints.join(", ") || "—";
+      }
+      box.append(table);
+    }
+
+    document.getElementById("alt-button").addEventListener("click", async () => {
+      const box = document.getElementById("alternatives-content");
+      const button = document.getElementById("alt-button");
+      box.replaceChildren();
+      button.disabled = true;
+      try {
+        const name = document.getElementById("product-name").value.trim();
+        if (!name) throw new Error("Bitte zuerst ein Produkt suchen oder einen Namen eintragen.");
+        const catalog = currentCatalog || {};
+        const priceText = document.getElementById("user-price").value.trim();
+        const barcode = document.getElementById("barcode").value.trim();
+        const payload = {
+          product: {
+            product_id: document.getElementById("product-id").value.trim() || `manual-${slugify(name) || "produkt"}`,
+            name,
+            brand: document.getElementById("brand").value.trim() || null,
+            category: document.getElementById("category").value,
+            comparison_group: slugify(name) || "produkt",
+          },
+          barcode: /^(?:\d{8}|\d{12,14})$/.test(barcode) ? barcode : null,
+          ingredients_text: catalog.ingredients_text || null,
+          labels: catalog.labels || [],
+          categories: catalog.categories || [],
+          environment_score_grade: catalog.environment_score_grade || null,
+          price: priceText === "" ? null : Number(priceText),
+        };
+        const response = await fetch("/api/alternatives", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          const detail = Array.isArray(data.detail)
+            ? data.detail.map((item) => `${item.loc.join(".")}: ${item.msg}`).join("\n")
+            : data.detail || "Die Alternativensuche ist fehlgeschlagen.";
+          throw new Error(detail);
+        }
+        renderAlternatives(data);
+      } catch (error) {
+        const err = document.createElement("div");
+        err.className = "error-box";
+        err.textContent = error.message || "Unbekannter Fehler.";
+        box.append(err);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     document.getElementById("auto-button").addEventListener("click", async () => {
       const result = document.getElementById("result-content");
       const button = document.getElementById("auto-button");
@@ -1055,6 +1159,7 @@
           },
           ingredients_text: catalog.ingredients_text || null,
           labels: catalog.labels || [],
+          categories: catalog.categories || [],
           environment_score_grade: catalog.environment_score_grade || null,
         };
         const response = await fetch("/api/rubric-assessment", {
@@ -1069,7 +1174,7 @@
             : data.detail || "Die automatische Bewertung ist fehlgeschlagen.";
           throw new Error(detail);
         }
-        renderReport(data.report, data.note);
+        renderReport(data.report, data.note, data);
       } catch (error) {
         const box = document.createElement("div");
         box.className = "error-box";
@@ -1080,7 +1185,7 @@
       }
     });
 
-    function renderReport(report, note = null) {
+    function renderReport(report, note = null, extras = null) {
       const result = document.getElementById("result-content");
       result.replaceChildren();
       const overview = document.createElement("div");
@@ -1133,6 +1238,22 @@
         result.append(warning);
       }
 
+      if (extras && extras.plausibility) {
+        const box = document.createElement("div");
+        box.className = extras.plausibility.human_review_required ? "warning" : "result-reason";
+        const head = document.createElement("strong");
+        head.textContent = `Prüf-Agent: ${extras.plausibility.verdict}`;
+        box.append(head);
+        for (const check of extras.plausibility.checks) {
+          if (check.status === "ok") continue;
+          const line = document.createElement("div");
+          line.className = `check-row ${check.status}`;
+          line.textContent = `${check.status === "warnung" ? "⚠ " : "ℹ "}${check.detail}`;
+          box.append(line);
+        }
+        result.append(box);
+      }
+
       for (const [pillar, label, , weight] of pillars) {
         const item = report.pillar_scores[pillar];
         const row = document.createElement("div");
@@ -1156,6 +1277,13 @@
           badge.textContent = item.status === "estimated" ? "Vorläufig geschätzt" : "Mit Quelle belegt";
           row.append(badge);
         }
+        const quality = extras && extras.pillar_quality ? extras.pillar_quality[pillar] : null;
+        if (quality) {
+          const q = document.createElement("div");
+          q.className = "result-reason";
+          q.textContent = `Datenqualität: ${quality.level} – ${quality.note}`;
+          row.append(q);
+        }
         if (item.scoring_rationale) {
           const rationale = document.createElement("div");
           rationale.className = "result-reason";
@@ -1175,6 +1303,7 @@
 
     document.getElementById("category").addEventListener("change", () => {
       currentCatalog = null;
+      document.getElementById("alternatives-content").replaceChildren();
       clearResearchResults();
       document.getElementById("catalog-card").hidden = true;
       document.getElementById("refresh-button").hidden = true;

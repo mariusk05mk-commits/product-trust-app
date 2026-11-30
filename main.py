@@ -32,7 +32,13 @@ from schemas.comparison import ComparisonReport, ComparisonRequest
 from schemas.cost import CostPerUseRequest, CostPerUseResult
 from schemas.governance import ReviewQueueItem, SourceVerificationReport
 from schemas.product import ProductCategory, ProductEvaluation, SourceReference
-from schemas.rubric import RubricAssessmentRequest, RubricAssessmentResponse
+from schemas.rubric import (
+    AlternativesRequest,
+    AlternativesResponse,
+    PriceInfo,
+    RubricAssessmentRequest,
+    RubricAssessmentResponse,
+)
 from schemas.research import (
     ProductResearchReport,
     ProductResearchRequest,
@@ -44,7 +50,16 @@ from agents.summarizer import summarize_research
 from scoring.calculator import calculate_score
 from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
-from scoring.rubrics import RUBRIC_VERSION, RubricInput, assess_product
+from scoring.alternatives import rank_alternatives, score_candidate
+from scoring.plausibility import check_plausibility
+from scoring.rubrics import RUBRIC_VERSION, RubricInput, assess_all_pillars
+from data.sources.alternatives import (
+    TIMEOUT_SECONDS as ALTERNATIVES_TIMEOUT,
+    candidate_category_tags,
+    fetch_prices,
+    search_similar_products,
+)
+import httpx
 from scoring.source_review import apply_source_review
 
 app = FastAPI(
@@ -140,23 +155,106 @@ def score_product(evaluation: ProductEvaluation) -> ScoreReport:
     return _score_and_record(evaluation)
 
 
+def _rubric_input(request: RubricAssessmentRequest) -> RubricInput:
+    return RubricInput(
+        ingredients_text=request.ingredients_text or "",
+        additives=request.additives,
+        labels=request.labels,
+        environment_score_grade=request.environment_score_grade,
+    )
+
+
 @app.post("/api/rubric-assessment", response_model=RubricAssessmentResponse)
 def rubric_assessment(request: RubricAssessmentRequest) -> RubricAssessmentResponse:
-    applicable, note, assessments = assess_product(
-        request.product.category,
-        RubricInput(
-            ingredients_text=request.ingredients_text or "",
-            additives=request.additives,
-            labels=request.labels,
-            environment_score_grade=request.environment_score_grade,
-        ),
+    data = _rubric_input(request)
+    full = assess_all_pillars(request.product.category, data)
+    evaluation = ProductEvaluation(product=request.product, assessments=full.assessments)
+    report = _score_and_record(evaluation)
+    plausibility = (
+        check_plausibility(data, report, request.categories, full.placeholders)
+        if full.applicable
+        else None
     )
-    evaluation = ProductEvaluation(product=request.product, assessments=assessments)
     return RubricAssessmentResponse(
-        applicable=applicable,
-        note=note,
+        applicable=full.applicable,
+        note=full.note,
         rubric_version=RUBRIC_VERSION,
-        report=_score_and_record(evaluation),
+        report=report,
+        plausibility=plausibility,
+        pillar_quality=full.quality,
+    )
+
+
+@app.post("/api/alternatives", response_model=AlternativesResponse)
+async def alternatives(request: AlternativesRequest) -> AlternativesResponse:
+    data = _rubric_input(request)
+    full = assess_all_pillars(request.product.category, data)
+    notes = [
+        "Alternativen stammen aus Open Food Facts und werden mit derselben "
+        "Schätz-Rubrik bewertet; Preise sind Community-Angaben und gelten pro "
+        "Packung, Packungsgrößen können abweichen."
+    ]
+    if not full.applicable:
+        return AlternativesResponse(
+            current_score=None, current_price=None, category_used=None, items=[], notes=[full.note]
+        )
+    current = calculate_score(
+        ProductEvaluation(product=request.product, assessments=full.assessments)
+    )
+    current_score = (
+        current.overall_score if current.overall_score is not None else current.provisional_score
+    )
+    current_price = (
+        PriceInfo(
+            amount=float(request.price),
+            currency=request.currency.upper(),
+            source="Eigene Eingabe",
+        )
+        if request.price is not None
+        else None
+    )
+
+    tags = candidate_category_tags(request.categories)
+    if not tags:
+        notes.append("Keine ausreichend spezifische Kategorie für eine Suche gefunden.")
+        return AlternativesResponse(
+            current_score=current_score, current_price=current_price,
+            category_used=None, items=[], notes=notes,
+        )
+
+    candidates: list = []
+    used_tag = None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(ALTERNATIVES_TIMEOUT)) as client:
+            for tag in tags:
+                try:
+                    candidates = await search_similar_products(client, tag, request.barcode)
+                except (httpx.HTTPError, ValueError):
+                    continue
+                if len(candidates) >= 3:
+                    used_tag = tag
+                    break
+            scored = [item for item in (score_candidate(c) for c in candidates) if item]
+            prices = (
+                await fetch_prices(client, [i.barcode for i in scored], request.currency.upper())
+                if scored
+                else {}
+            )
+    except httpx.HTTPError:
+        notes.append("Die Produktsuche ist gerade nicht erreichbar.")
+        scored, prices = [], {}
+
+    if not scored:
+        notes.append("Keine ähnlichen Produkte gefunden.")
+    items = rank_alternatives(current_score, current_price, scored, prices)
+    if items and not any(item.price for item in items):
+        notes.append("Für diese Alternativen liegen keine Preise vor; Preis selbst eintragen.")
+    return AlternativesResponse(
+        current_score=current_score,
+        current_price=current_price,
+        category_used=used_tag,
+        items=items,
+        notes=notes,
     )
 
 

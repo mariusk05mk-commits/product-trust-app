@@ -164,8 +164,11 @@ class RubricApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertTrue(body["applicable"])
-        self.assertEqual(body["report"]["provisional_score"], 47.0)
-        self.assertIsNone(body["report"]["overall_score"])
+        # 52*0.35 + 40*0.25 + 50*0.20 + 50*0.20 = 48.2 (ESG and LCA are placeholders)
+        self.assertEqual(body["report"]["overall_score"], 48.2)
+        self.assertEqual(body["pillar_quality"]["esg"]["level"], "gering")
+        self.assertIn("platzhalter", [c["id"] for c in body["plausibility"]["checks"]])
+        self.assertFalse(body["plausibility"]["human_review_required"])
 
     def test_other_category_is_not_assessable(self) -> None:
         response = self.client.post(
@@ -177,6 +180,7 @@ class RubricApiTests(unittest.TestCase):
         body = response.json()
         self.assertFalse(body["applicable"])
         self.assertIsNone(body["report"]["provisional_score"])
+        self.assertIsNone(body["plausibility"])
         self.assertIn("keine Bewertungsrubrik", body["note"])
 
 
@@ -219,6 +223,111 @@ class InputLimitTests(unittest.TestCase):
 
         with self.assertRaises(ValidationError):
             Product(**payload)
+
+
+class PlausibilityAgentTests(unittest.TestCase):
+    def run_agent(self, data: RubricInput, categories=()):
+        from scoring.plausibility import check_plausibility
+        from scoring.rubrics import assess_all_pillars
+
+        full = assess_all_pillars(ProductCategory.FOOD, data)
+        report = calculate_score(
+            ProductEvaluation(product=Product(**product_payload()), assessments=full.assessments)
+        )
+        return check_plausibility(data, report, list(categories), full.placeholders)
+
+    def test_clean_product_needs_no_human_review(self) -> None:
+        result = self.run_agent(RubricInput(ingredients_text="SYNTHETIC: Äpfel"))
+
+        self.assertFalse(result.human_review_required)
+
+    def test_garbled_ingredients_are_flagged(self) -> None:
+        result = self.run_agent(
+            RubricInput(ingredients_text="Ja 6 mm * verpackung 100% slim filter 120 stu")
+        )
+
+        self.assertTrue(result.human_review_required)
+        self.assertIn("zutaten_lesbar", [c.id for c in result.checks if c.status == "warnung"])
+
+    def test_non_food_category_is_flagged(self) -> None:
+        result = self.run_agent(RubricInput(), categories=["en:Zigarettenzubehör"])
+
+        self.assertIn("kategorie_passt", [c.id for c in result.checks if c.status == "warnung"])
+
+    def test_organic_with_fungicide_is_a_contradiction(self) -> None:
+        result = self.run_agent(
+            RubricInput(ingredients_text="SYNTHETIC: Mandarinen, Imazalil", labels=["en:organic"])
+        )
+
+        self.assertIn("bio_widerspruch", [c.id for c in result.checks if c.status == "warnung"])
+
+
+class AlternativesTests(unittest.IsolatedAsyncioTestCase):
+    def transport(self):
+        import httpx
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "world.openfoodfacts.org":
+                return httpx.Response(200, json={"products": [
+                    {"code": "1111111111111", "product_name": "SYNTHETIC Bio", "labels_tags": ["en:organic"], "ingredients_text": "SYNTHETIC: Mandarinen"},
+                    {"code": "2222222222222", "product_name": "SYNTHETIC Konv", "labels_tags": [], "ingredients_text": "SYNTHETIC: Mandarinen, Imazalil"},
+                    {"code": "3333333333333", "product_name": "SYNTHETIC Dritte", "labels_tags": [], "ingredients_text": "SYNTHETIC: Mandarinen"},
+                    {"code": "9999999999999", "product_name": "SYNTHETIC Selbst", "labels_tags": []},
+                    {"code": "4444444444444", "product_name": "  "},
+                ]})
+            code = request.url.params["product_code"]
+            if code == "1111111111111":
+                return httpx.Response(200, json={"items": [{"price": 3.5, "currency": "EUR", "date": "2026-11-01", "location": {"osm_name": "SYNTHETIC Markt"}}]})
+            return httpx.Response(200, json={"items": []})
+
+        return httpx.MockTransport(handler)
+
+    async def test_search_excludes_own_barcode_and_unnamed_products(self) -> None:
+        import httpx
+        from data.sources.alternatives import search_similar_products
+
+        async with httpx.AsyncClient(transport=self.transport()) as client:
+            found = await search_similar_products(client, "en:clementines", "9999999999999")
+
+        self.assertEqual([c["code"] for c in found], ["1111111111111", "2222222222222", "3333333333333"])
+
+    async def test_prices_are_optional_and_ranking_flags_hints(self) -> None:
+        import httpx
+        from data.sources.alternatives import fetch_prices, search_similar_products
+        from schemas.rubric import PriceInfo
+        from scoring.alternatives import rank_alternatives, score_candidate
+
+        async with httpx.AsyncClient(transport=self.transport()) as client:
+            found = await search_similar_products(client, "en:clementines", None)
+            items = [score_candidate(c) for c in found]
+            prices = await fetch_prices(client, [i.barcode for i in items], "EUR")
+
+        ranked = rank_alternatives(
+            48.2, PriceInfo(amount=4.0, currency="EUR", source="Eigene Eingabe"), items, prices
+        )
+
+        self.assertEqual(ranked[0].barcode, "1111111111111")
+        self.assertTrue(ranked[0].more_sustainable)
+        self.assertTrue(ranked[0].cheaper)
+        self.assertIsNone(ranked[1].price)
+        self.assertIsNone(ranked[1].cheaper)
+
+    def test_category_tags_skip_generic_and_normalize(self) -> None:
+        from data.sources.alternatives import candidate_category_tags
+
+        tags = candidate_category_tags(["en:Pflanzliche Lebensmittel", "en:Frische Früchte", "en:Clementinen"])
+
+        self.assertEqual(tags, ["en:frische-früchte", "en:clementinen"])
+
+    def test_non_food_returns_note_without_network(self) -> None:
+        response = TestClient(app).post(
+            "/api/alternatives",
+            json={"product": product_payload("other")},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"], [])
+        self.assertIn("keine Bewertungsrubrik", response.json()["notes"][0])
 
 
 if __name__ == "__main__":
