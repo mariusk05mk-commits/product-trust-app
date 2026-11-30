@@ -952,8 +952,10 @@
     });
 
     document.getElementById("product-name").addEventListener("input", syncWorkflow);
-    form.addEventListener("input", clearResultIfStale);
-    form.addEventListener("change", clearResultIfStale);
+    // The price field only feeds the alternatives search; it must not wipe the score result.
+    const ignoresStaleReset = (event) => event.target && event.target.id === "user-price";
+    form.addEventListener("input", (event) => { if (!ignoresStaleReset(event)) clearResultIfStale(); });
+    form.addEventListener("change", (event) => { if (!ignoresStaleReset(event)) clearResultIfStale(); });
 
     function makeSource(card) {
       const value = (name) => card.querySelector(`[data-field="${name}"]`).value.trim();
