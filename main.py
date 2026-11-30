@@ -32,6 +32,7 @@ from schemas.comparison import ComparisonReport, ComparisonRequest
 from schemas.cost import CostPerUseRequest, CostPerUseResult
 from schemas.governance import ReviewQueueItem, SourceVerificationReport
 from schemas.product import ProductCategory, ProductEvaluation, SourceReference
+from schemas.rubric import RubricAssessmentRequest, RubricAssessmentResponse
 from schemas.research import (
     ProductResearchReport,
     ProductResearchRequest,
@@ -43,6 +44,7 @@ from agents.summarizer import summarize_research
 from scoring.calculator import calculate_score
 from scoring.comparison import compare_products
 from scoring.cost_per_use import calculate_cost_per_use
+from scoring.rubrics import RUBRIC_VERSION, RubricInput, assess_product
 from scoring.source_review import apply_source_review
 
 app = FastAPI(
@@ -115,8 +117,7 @@ def research_sources() -> List[ResearchSourceInfo]:
     return get_research_sources()
 
 
-@app.post("/scores", response_model=ScoreReport)
-def score_product(evaluation: ProductEvaluation) -> ScoreReport:
+def _score_and_record(evaluation: ProductEvaluation) -> ScoreReport:
     report, verifications = apply_source_review(
         evaluation,
         calculate_score(evaluation),
@@ -132,6 +133,31 @@ def score_product(evaluation: ProductEvaluation) -> ScoreReport:
     )
     save_local_product_profile(evaluation.product)
     return report
+
+
+@app.post("/scores", response_model=ScoreReport)
+def score_product(evaluation: ProductEvaluation) -> ScoreReport:
+    return _score_and_record(evaluation)
+
+
+@app.post("/api/rubric-assessment", response_model=RubricAssessmentResponse)
+def rubric_assessment(request: RubricAssessmentRequest) -> RubricAssessmentResponse:
+    applicable, note, assessments = assess_product(
+        request.product.category,
+        RubricInput(
+            ingredients_text=request.ingredients_text or "",
+            additives=request.additives,
+            labels=request.labels,
+            environment_score_grade=request.environment_score_grade,
+        ),
+    )
+    evaluation = ProductEvaluation(product=request.product, assessments=assessments)
+    return RubricAssessmentResponse(
+        applicable=applicable,
+        note=note,
+        rubric_version=RUBRIC_VERSION,
+        report=_score_and_record(evaluation),
+    )
 
 
 @app.post("/cost-per-use", response_model=CostPerUseResult)

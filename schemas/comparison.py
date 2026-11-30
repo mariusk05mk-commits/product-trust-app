@@ -2,7 +2,7 @@
 
 from typing import List, Optional
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from schemas.cost import CostPerUseRequest
 from schemas.product import DataStatus, ProductEvaluation
@@ -14,7 +14,7 @@ class ComparisonItem(BaseModel):
 
 
 class ComparisonRequest(BaseModel):
-    items: List[ComparisonItem]
+    items: List[ComparisonItem] = Field(max_length=20)
 
     @model_validator(mode="after")
     def validate_comparison_items(self) -> "ComparisonRequest":

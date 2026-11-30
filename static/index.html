@@ -148,7 +148,7 @@
     .status-note { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
     .review-check { align-items: center; display: flex; gap: 9px; font-size: 13px; }
     .review-check input { accent-color: var(--green); min-height: 0; width: auto; }
-    .form-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+    .form-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
     .result-panel { overflow: hidden; }
     .result-head { border-bottom: 1px solid var(--line); padding: 20px; }
     .result-head p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 7px 0 0; }
@@ -218,6 +218,7 @@
                 <option value="food">Lebensmittel</option>
                 <option value="cosmetics">Kosmetik</option>
                 <option value="textiles">Textilien</option>
+                <option value="other">Sonstiges (keine Bewertungsrubrik)</option>
               </select>
             </div>
             <div class="field">
@@ -283,6 +284,7 @@
           <div class="pillar-list" id="pillar-list"></div>
           <div class="form-actions">
             <button class="button" id="submit-button" type="submit">Gesamtbewertung ansehen</button>
+            <button class="button" id="auto-button" type="button">Automatisch bewerten (Rubrik v1)</button>
           </div>
         </section>
       </form>
@@ -552,7 +554,10 @@
       syncWorkflow();
     }
 
+    let currentCatalog = null;
+
     function showCatalogResult(data) {
+      currentCatalog = data;
       const card = document.getElementById("catalog-card");
       card.hidden = false;
       const title = document.getElementById("catalog-title");
@@ -1030,19 +1035,70 @@
       }
     });
 
-    function renderReport(report) {
+    document.getElementById("auto-button").addEventListener("click", async () => {
+      const result = document.getElementById("result-content");
+      const button = document.getElementById("auto-button");
+      result.replaceChildren();
+      result.dataset.hasResult = "false";
+      button.disabled = true;
+      try {
+        const name = document.getElementById("product-name").value.trim();
+        if (!name) throw new Error("Bitte zuerst ein Produkt suchen oder einen Namen eintragen.");
+        const catalog = currentCatalog || {};
+        const payload = {
+          product: {
+            product_id: document.getElementById("product-id").value.trim() || `manual-${slugify(name) || "produkt"}`,
+            name,
+            brand: document.getElementById("brand").value.trim() || null,
+            category: document.getElementById("category").value,
+            comparison_group: slugify(name) || "produkt",
+          },
+          ingredients_text: catalog.ingredients_text || null,
+          labels: catalog.labels || [],
+          environment_score_grade: catalog.environment_score_grade || null,
+        };
+        const response = await fetch("/api/rubric-assessment", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          const detail = Array.isArray(data.detail)
+            ? data.detail.map((item) => `${item.loc.join(".")}: ${item.msg}`).join("\n")
+            : data.detail || "Die automatische Bewertung ist fehlgeschlagen.";
+          throw new Error(detail);
+        }
+        renderReport(data.report, data.note);
+      } catch (error) {
+        const box = document.createElement("div");
+        box.className = "error-box";
+        box.textContent = error.message || "Unbekannter Fehler.";
+        result.append(box);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    function renderReport(report, note = null) {
       const result = document.getElementById("result-content");
       result.replaceChildren();
       const overview = document.createElement("div");
       overview.className = "score-overview";
       const number = document.createElement("div");
       number.className = "score-number";
-      number.textContent = report.overall_score === null
-        ? "—"
-        : Number(report.overall_score).toFixed(2);
+      const hasProvisional = report.overall_score === null && report.provisional_score !== null
+        && report.provisional_score !== undefined;
+      number.textContent = report.overall_score !== null
+        ? Number(report.overall_score).toFixed(2)
+        : hasProvisional
+          ? `≈ ${Number(report.provisional_score).toFixed(2)}`
+          : "—";
       const summary = document.createElement("div");
       const title = document.createElement("strong");
-      title.textContent = report.overall_score === null ? "Gesamtbewertung offen" : "Gesamtbewertung";
+      title.textContent = report.overall_score !== null
+        ? "Gesamtbewertung"
+        : hasProvisional ? "Vorläufige Bewertung" : "Gesamtbewertung offen";
       const coverage = document.createElement("p");
       coverage.textContent = `${report.covered_pillars}/4 Säulen bewertet · Abdeckung ${report.coverage_percent}%`;
       summary.append(title, coverage);
@@ -1054,6 +1110,13 @@
       }
       overview.append(number, summary);
       result.append(overview);
+      for (const text of [report.provisional_note, note]) {
+        if (!text) continue;
+        const info = document.createElement("div");
+        info.className = "result-reason";
+        info.textContent = text;
+        result.append(info);
+      }
 
       if (report.needs_human_review) {
         const warning = document.createElement("div");
@@ -1111,6 +1174,7 @@
     }
 
     document.getElementById("category").addEventListener("change", () => {
+      currentCatalog = null;
       clearResearchResults();
       document.getElementById("catalog-card").hidden = true;
       document.getElementById("refresh-button").hidden = true;

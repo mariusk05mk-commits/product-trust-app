@@ -12,6 +12,7 @@ class ProductCategory(str, Enum):
     FOOD = "food"
     COSMETICS = "cosmetics"
     TEXTILES = "textiles"
+    OTHER = "other"
 
 
 class Pillar(str, Enum):
@@ -80,11 +81,11 @@ class Evidence(BaseModel):
 class Product(BaseModel):
     """Product identity supplied by a caller or a future data source."""
 
-    product_id: str = Field(min_length=1)
-    name: str = Field(min_length=1)
+    product_id: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
     category: ProductCategory
-    comparison_group: str
-    brand: Optional[str] = None
+    comparison_group: str = Field(max_length=100)
+    brand: Optional[str] = Field(default=None, max_length=200)
 
     @field_validator("comparison_group")
     @classmethod

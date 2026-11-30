@@ -12,6 +12,7 @@ PROVIDERS: Dict[ProductCategory, Tuple[str, str]] = {
     ProductCategory.FOOD: ("Open Food Facts", "world.openfoodfacts.org"),
     ProductCategory.COSMETICS: ("Open Beauty Facts", "world.openbeautyfacts.org"),
     ProductCategory.TEXTILES: ("Open Products Facts", "world.openproductsfacts.org"),
+    ProductCategory.OTHER: ("Open Products Facts", "world.openproductsfacts.org"),
 }
 LICENSE_NOTICE = (
     "Catalog data is community-contributed and may be incomplete or inaccurate. "

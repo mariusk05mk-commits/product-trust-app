@@ -6,7 +6,8 @@ from typing import Dict, List
 from schemas.product import DataStatus, Pillar, ProductEvaluation
 from schemas.scoring import PillarScore, ScoreReport
 
-METHODOLOGY_VERSION = "3.0"
+METHODOLOGY_VERSION = "3.1"
+MIN_PILLARS_FOR_PROVISIONAL = 2
 PILLAR_WEIGHTS = {
     Pillar.INGREDIENTS_MATERIALS: Decimal("0.35"),
     Pillar.SEALS_CERTIFICATIONS: Decimal("0.25"),
@@ -87,10 +88,41 @@ def calculate_score(evaluation: ProductEvaluation) -> ScoreReport:
             else DataStatus.DOCUMENTED
         )
 
+    provisional_score = None
+    provisional_status = DataStatus.UNKNOWN
+    provisional_weight_coverage = Decimal("0")
+    provisional_note = None
+    if overall_score is None and len(scored_values) >= MIN_PILLARS_FOR_PROVISIONAL:
+        provisional_weight_coverage = sum(PILLAR_WEIGHTS[pillar] for pillar in scored_values)
+        provisional_value = sum(
+            scored_values[pillar] * PILLAR_WEIGHTS[pillar] for pillar in scored_values
+        ) / provisional_weight_coverage
+        provisional_score = float(
+            provisional_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        )
+        provisional_status = (
+            DataStatus.ESTIMATED
+            if any(
+                pillar_scores[pillar].status == DataStatus.ESTIMATED
+                for pillar in scored_values
+            )
+            else DataStatus.DOCUMENTED
+        )
+        provisional_note = (
+            f"Vorläufig: nur {len(scored_values)} von {len(Pillar)} Säulen bewertet "
+            f"(Gewichtsabdeckung {int(provisional_weight_coverage * 100)} %). "
+            "Gewichte der bewerteten Säulen wurden auf 100 % hochgerechnet; "
+            "der Wert ist kein Gesamtwert und nicht mit vollständigen Bewertungen vergleichbar."
+        )
+
     return ScoreReport(
         product_id=evaluation.product.product_id,
         overall_score=overall_score,
         overall_status=overall_status,
+        provisional_score=provisional_score,
+        provisional_status=provisional_status,
+        provisional_weight_coverage_percent=float(provisional_weight_coverage * 100),
+        provisional_note=provisional_note,
         pillar_scores=pillar_scores,
         weights={pillar: float(weight) for pillar, weight in PILLAR_WEIGHTS.items()},
         covered_pillars=covered_pillars,

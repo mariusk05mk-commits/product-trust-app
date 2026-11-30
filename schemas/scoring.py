@@ -24,6 +24,10 @@ class ScoreReport(BaseModel):
     product_id: str
     overall_score: Optional[float]
     overall_status: DataStatus
+    provisional_score: Optional[float] = None
+    provisional_status: DataStatus = DataStatus.UNKNOWN
+    provisional_weight_coverage_percent: float = 0.0
+    provisional_note: Optional[str] = None
     pillar_scores: Dict[Pillar, PillarScore]
     weights: Dict[Pillar, float]
     covered_pillars: int

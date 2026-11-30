@@ -7,15 +7,17 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from schemas.product import DataStatus, Evidence
 
+MAX_AMOUNT = Decimal("1000000")
+
 
 class CostPerUseRequest(BaseModel):
-    purchase_price: Optional[Decimal] = Field(default=None, ge=0)
+    purchase_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_AMOUNT)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     usage_unit_label: str
     price_status: DataStatus = DataStatus.UNKNOWN
     price_evidence: List[Evidence] = Field(default_factory=list)
     price_estimation_basis: Optional[str] = None
-    usage_units: Optional[Decimal] = Field(default=None, gt=0)
+    usage_units: Optional[Decimal] = Field(default=None, gt=0, le=MAX_AMOUNT)
     usage_status: DataStatus = DataStatus.UNKNOWN
     usage_evidence: List[Evidence] = Field(default_factory=list)
     usage_estimation_basis: Optional[str] = None
