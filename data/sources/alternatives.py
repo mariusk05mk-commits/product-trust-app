@@ -5,13 +5,14 @@ Both are community databases: results are leads, not verified facts.
 
 import asyncio
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
 from schemas.rubric import PriceInfo
 
 SEARCH_URL = "https://world.openfoodfacts.org/api/v2/search"
+NAME_SEARCH_URL = "https://world.openfoodfacts.org/cgi/search.pl"
 PRICES_URL = "https://prices.openfoodfacts.org/api/v1/prices"
 USER_AGENT = "ProductTrustApp/0.1"
 TIMEOUT_SECONDS = 8.0
@@ -61,7 +62,10 @@ async def search_similar_products(
         headers={"User-Agent": USER_AGENT},
     )
     response.raise_for_status()
-    payload = response.json()
+    return _usable_products(response.json(), exclude_barcode)
+
+
+def _usable_products(payload: Any, exclude_barcode: Optional[str]) -> List[Dict[str, Any]]:
     products = payload.get("products") if isinstance(payload, dict) else None
     if not isinstance(products, list):
         return []
@@ -74,6 +78,69 @@ async def search_similar_products(
         and isinstance(item.get("product_name"), str)
         and item["product_name"].strip()
     ]
+
+
+def name_search_terms(name: str) -> str:
+    """Up to two meaningful words of a product name, without bracketed variety names."""
+    base = re.sub(r"\(.*?\)", " ", name)
+    return " ".join(re.findall(r"[A-Za-zÄÖÜäöüß]{4,}", base)[:2])
+
+
+async def search_by_name(
+    client: httpx.AsyncClient, terms: str, exclude_barcode: Optional[str]
+) -> List[Dict[str, Any]]:
+    """Text search; used when category tags are non-canonical (e.g. 'en:Clementinen')."""
+    response = await client.get(
+        NAME_SEARCH_URL,
+        params={
+            "search_terms": terms,
+            "search_simple": 1,
+            "action": "process",
+            "json": 1,
+            "page_size": MAX_CANDIDATES,
+            "sort_by": "unique_scans_n",
+            "fields": SEARCH_FIELDS,
+            "tagtype_0": "countries",
+            "tag_contains_0": "contains",
+            "tag_0": "germany",
+        },
+        headers={"User-Agent": USER_AGENT},
+    )
+    response.raise_for_status()
+    return _usable_products(response.json(), exclude_barcode)
+
+
+async def find_candidates(
+    client: httpx.AsyncClient,
+    tags: List[str],
+    product_name: str,
+    exclude_barcode: Optional[str],
+) -> Tuple[List[Dict[str, Any]], Optional[str], List[str]]:
+    """Try category tags first, then a name search; report what was tried."""
+    diagnostics: List[str] = []
+
+    async def attempt(label: str, call) -> Optional[List[Dict[str, Any]]]:
+        try:
+            found = await call
+        except httpx.HTTPStatusError as exc:
+            diagnostics.append(f"{label}: HTTP {exc.response.status_code}")
+            return None
+        except (httpx.HTTPError, ValueError):
+            diagnostics.append(f"{label}: nicht erreichbar oder ungültige Antwort")
+            return None
+        diagnostics.append(f"{label}: {len(found)} Treffer")
+        return found
+
+    for tag in tags:
+        found = await attempt(f"Kategorie {tag}", search_similar_products(client, tag, exclude_barcode))
+        if found is not None and len(found) >= 3:
+            return found, tag, diagnostics
+    terms = name_search_terms(product_name)
+    if terms:
+        found = await attempt(f'Namenssuche "{terms}"', search_by_name(client, terms, exclude_barcode))
+        if found:
+            return found, f"Suchbegriff: {terms}", diagnostics
+    return [], None, diagnostics
 
 
 async def fetch_latest_price(

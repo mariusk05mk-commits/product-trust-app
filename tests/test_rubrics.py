@@ -319,6 +319,41 @@ class AlternativesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(tags, ["en:frische-früchte", "en:clementinen"])
 
+    async def test_name_search_is_used_when_tags_find_nothing(self) -> None:
+        import httpx
+        from data.sources.alternatives import find_candidates, name_search_terms
+
+        self.assertEqual(name_search_terms("Clementinen (Clemenules)"), "Clementinen")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/api/v2/search"):
+                return httpx.Response(200, json={"products": []})
+            self.assertEqual(request.url.params["search_terms"], "Clementinen")
+            return httpx.Response(200, json={"products": [
+                {"code": "1111111111111", "product_name": "SYNTHETIC A"},
+            ]})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            found, used, log = await find_candidates(
+                client, ["en:clementinen"], "Clementinen (Clemenules)", None
+            )
+
+        self.assertEqual(len(found), 1)
+        self.assertEqual(used, "Suchbegriff: Clementinen")
+        self.assertEqual(log, ["Kategorie en:clementinen: 0 Treffer", 'Namenssuche "Clementinen": 1 Treffer'])
+
+    async def test_search_errors_are_reported_not_hidden(self) -> None:
+        import httpx
+        from data.sources.alternatives import find_candidates
+
+        transport = httpx.MockTransport(lambda request: httpx.Response(429))
+        async with httpx.AsyncClient(transport=transport) as client:
+            found, used, log = await find_candidates(client, ["en:x"], "Apfel Bio", None)
+
+        self.assertEqual(found, [])
+        self.assertIsNone(used)
+        self.assertIn("HTTP 429", log[0])
+
     def test_non_food_returns_note_without_network(self) -> None:
         response = TestClient(app).post(
             "/api/alternatives",

@@ -57,7 +57,7 @@ from data.sources.alternatives import (
     TIMEOUT_SECONDS as ALTERNATIVES_TIMEOUT,
     candidate_category_tags,
     fetch_prices,
-    search_similar_products,
+    find_candidates,
 )
 import httpx
 from scoring.source_review import apply_source_review
@@ -215,34 +215,24 @@ async def alternatives(request: AlternativesRequest) -> AlternativesResponse:
     )
 
     tags = candidate_category_tags(request.categories)
-    if not tags:
-        notes.append("Keine ausreichend spezifische Kategorie für eine Suche gefunden.")
-        return AlternativesResponse(
-            current_score=current_score, current_price=current_price,
-            category_used=None, items=[], notes=notes,
-        )
-
-    candidates: list = []
     used_tag = None
+    scored: list = []
+    prices: dict = {}
+    diagnostics: list = []
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(ALTERNATIVES_TIMEOUT)) as client:
-            for tag in tags:
-                try:
-                    candidates = await search_similar_products(client, tag, request.barcode)
-                except (httpx.HTTPError, ValueError):
-                    continue
-                if len(candidates) >= 3:
-                    used_tag = tag
-                    break
-            scored = [item for item in (score_candidate(c) for c in candidates) if item]
-            prices = (
-                await fetch_prices(client, [i.barcode for i in scored], request.currency.upper())
-                if scored
-                else {}
+            candidates, used_tag, diagnostics = await find_candidates(
+                client, tags, request.product.name, request.barcode
             )
+            scored = [item for item in (score_candidate(c) for c in candidates) if item]
+            if scored:
+                prices = await fetch_prices(
+                    client, [i.barcode for i in scored], request.currency.upper()
+                )
     except httpx.HTTPError:
         notes.append("Die Produktsuche ist gerade nicht erreichbar.")
-        scored, prices = [], {}
+    if diagnostics:
+        notes.append("Suchverlauf: " + "; ".join(diagnostics))
 
     if not scored:
         notes.append("Keine ähnlichen Produkte gefunden.")
