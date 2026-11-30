@@ -342,13 +342,61 @@ class AlternativesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(used, "Suchbegriff: Clementinen")
         self.assertEqual(log, ["Kategorie en:clementinen: 0 Treffer", 'Namenssuche "Clementinen": 1 Treffer'])
 
+    async def test_temporary_503_is_retried_once(self) -> None:
+        import httpx
+        from unittest.mock import patch
+        from data.sources import alternatives as module
+
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(1)
+            if len(calls) == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"products": [
+                {"code": str(i) * 8, "product_name": f"SYNTHETIC {i}"} for i in range(1, 4)
+            ]})
+
+        with patch.object(module, "RETRY_DELAY_SECONDS", 0):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                found, used, log = await module.find_candidates(client, ["en:x"], "Apfel", None)
+
+        self.assertEqual(len(found), 3)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(used, "en:x")
+
+    async def test_persistent_503_stops_further_requests(self) -> None:
+        import httpx
+        from unittest.mock import patch
+        from data.sources import alternatives as module
+
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(1)
+            return httpx.Response(503)
+
+        with patch.object(module, "RETRY_DELAY_SECONDS", 0):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                found, used, log = await module.find_candidates(
+                    client, ["en:a", "en:b", "en:c"], "Apfel Bio", None
+                )
+
+        self.assertEqual(found, [])
+        self.assertEqual(len(calls), 2)  # one try plus one retry, then stop
+        self.assertTrue(any("überlastet" in line for line in log))
+
     async def test_search_errors_are_reported_not_hidden(self) -> None:
         import httpx
         from data.sources.alternatives import find_candidates
 
+        from unittest.mock import patch
+        from data.sources import alternatives as module
+
         transport = httpx.MockTransport(lambda request: httpx.Response(429))
-        async with httpx.AsyncClient(transport=transport) as client:
-            found, used, log = await find_candidates(client, ["en:x"], "Apfel Bio", None)
+        with patch.object(module, "RETRY_DELAY_SECONDS", 0):
+            async with httpx.AsyncClient(transport=transport) as client:
+                found, used, log = await find_candidates(client, ["en:x"], "Apfel Bio", None)
 
         self.assertEqual(found, [])
         self.assertIsNone(used)

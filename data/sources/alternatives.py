@@ -28,6 +28,8 @@ GENERIC_TAG_PARTS = (
     "basierte",
 )
 MAX_CATEGORY_ATTEMPTS = 3
+RETRY_STATUS_CODES = {429, 502, 503, 504}
+RETRY_DELAY_SECONDS = 1.5
 MAX_CANDIDATES = 20
 PRICE_CONCURRENCY = 5
 
@@ -47,21 +49,43 @@ def candidate_category_tags(categories: List[str]) -> List[str]:
     return list(dict.fromkeys(specific))[:MAX_CATEGORY_ATTEMPTS]
 
 
+async def _get_with_retry(
+    client: httpx.AsyncClient, url: str, params: Dict[str, Any]
+) -> httpx.Response:
+    """GET with one retry for temporary overload (503/429) or timeouts."""
+    last_error: Optional[Exception] = None
+    for attempt in range(2):
+        try:
+            response = await client.get(
+                url, params=params, headers={"User-Agent": USER_AGENT}
+            )
+            if response.status_code in RETRY_STATUS_CODES and attempt == 0:
+                await asyncio.sleep(RETRY_DELAY_SECONDS)
+                continue
+            response.raise_for_status()
+            return response
+        except httpx.TimeoutException as exc:
+            last_error = exc
+            if attempt == 0:
+                await asyncio.sleep(RETRY_DELAY_SECONDS)
+                continue
+            raise
+    raise last_error or httpx.RequestError("request failed")
+
+
 async def search_similar_products(
     client: httpx.AsyncClient, category_tag: str, exclude_barcode: Optional[str]
 ) -> List[Dict[str, Any]]:
-    response = await client.get(
+    response = await _get_with_retry(
+        client,
         SEARCH_URL,
-        params={
+        {
             "categories_tags": category_tag,
             "countries_tags_en": "germany",
             "fields": SEARCH_FIELDS,
             "page_size": MAX_CANDIDATES,
-            "sort_by": "unique_scans_n",
         },
-        headers={"User-Agent": USER_AGENT},
     )
-    response.raise_for_status()
     return _usable_products(response.json(), exclude_barcode)
 
 
@@ -90,23 +114,21 @@ async def search_by_name(
     client: httpx.AsyncClient, terms: str, exclude_barcode: Optional[str]
 ) -> List[Dict[str, Any]]:
     """Text search; used when category tags are non-canonical (e.g. 'en:Clementinen')."""
-    response = await client.get(
+    response = await _get_with_retry(
+        client,
         NAME_SEARCH_URL,
-        params={
+        {
             "search_terms": terms,
             "search_simple": 1,
             "action": "process",
             "json": 1,
             "page_size": MAX_CANDIDATES,
-            "sort_by": "unique_scans_n",
             "fields": SEARCH_FIELDS,
             "tagtype_0": "countries",
             "tag_contains_0": "contains",
             "tag_0": "germany",
         },
-        headers={"User-Agent": USER_AGENT},
     )
-    response.raise_for_status()
     return _usable_products(response.json(), exclude_barcode)
 
 
@@ -118,12 +140,16 @@ async def find_candidates(
 ) -> Tuple[List[Dict[str, Any]], Optional[str], List[str]]:
     """Try category tags first, then a name search; report what was tried."""
     diagnostics: List[str] = []
+    overloaded = False
 
     async def attempt(label: str, call) -> Optional[List[Dict[str, Any]]]:
+        nonlocal overloaded
         try:
             found = await call
         except httpx.HTTPStatusError as exc:
             diagnostics.append(f"{label}: HTTP {exc.response.status_code}")
+            if exc.response.status_code in RETRY_STATUS_CODES:
+                overloaded = True
             return None
         except (httpx.HTTPError, ValueError):
             diagnostics.append(f"{label}: nicht erreichbar oder ungültige Antwort")
@@ -135,6 +161,12 @@ async def find_candidates(
         found = await attempt(f"Kategorie {tag}", search_similar_products(client, tag, exclude_barcode))
         if found is not None and len(found) >= 3:
             return found, tag, diagnostics
+        if overloaded:
+            diagnostics.append(
+                "Open Food Facts ist gerade überlastet; weitere Abfragen wurden abgebrochen. "
+                "Bitte in einigen Minuten erneut versuchen."
+            )
+            return [], None, diagnostics
     terms = name_search_terms(product_name)
     if terms:
         found = await attempt(f'Namenssuche "{terms}"', search_by_name(client, terms, exclude_barcode))
